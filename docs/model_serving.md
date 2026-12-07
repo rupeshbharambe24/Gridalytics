@@ -70,3 +70,31 @@ bring XGBoost back:
    corrupt and must be regenerated): `python -m src.training.train hourly`, etc.
 3. Validate a round-trip (`save → load → predict`) returns realistic MW before
    trusting it, then decide champion by walk-forward CV as usual.
+
+## Day-ahead forecasts were flat (lag fallback) — fixed 2026-12-07
+
+### Symptom
+After LightGBM took over, logged day-ahead hourly forecasts were near-flat lines
+(e.g. 2026-12-02: peak 3318 / min 3265 MW vs actual 4304 / 1893), giving a
+13–16% daily MAPE.
+
+### Root cause
+`forecast_future` predicts each step independently and fills any short lag that
+lands after the last observation from a fallback. The Delhi path used
+`last_real` — the single latest reading, repeated for every step. Since
+`delhi_mw_lag_1` dominates the model, every hour of the target day was pinned to
+whatever demand was when the forecast ran (23:00 for the tracker job). The
+state engine already used the `seasonal` fallback (same time of day, most recent
+real value); Delhi never got switched over.
+
+### Fix
+`forecast_future` now passes `lag_fallback="seasonal"`. Leak-free backtest
+(`as_of=D`, 14 days 2026-11-22..12-05, hourly LightGBM):
+
+| fallback | hourly MAPE | peak error |
+|---|---|---|
+| `last_real` (old) | 24.1% | 29.9% |
+| `seasonal` (new)  | 8.9%  | 2.3%  |
+
+Daily is unaffected (its lag_1 is yesterday, always observed); 5-min regains its
+diurnal shape too.

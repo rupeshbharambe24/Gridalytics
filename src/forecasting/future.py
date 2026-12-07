@@ -307,12 +307,17 @@ def forecast_future(
     # We deliberately do NOT chain predictions back into the lag lookup pool.
     # The model's most-important feature by 10x is `delhi_mw_lag_1`. If we
     # feed each prediction back as the next step's lag_1, the whole day
-    # anchors to the first prediction and the diurnal cycle collapses. Instead,
-    # every hour's lag_1 falls back to the last real value in `extended`
-    # (which is `last_real`, i.e. yesterday's final observation), and the
-    # `is_night`/hour_sin/hour_cos features drive the drop overnight and
-    # the ramp back up. This turned a 12.5%-MAPE recursive forecaster into
-    # a ~3.5%-MAPE per-hour forecaster on validation days.
+    # anchors to the first prediction and the diurnal cycle collapses.
+    #
+    # A short lag that lands after the last observation is filled
+    # SEASONALLY — the most recent real value at the same time of day
+    # (`lag_fallback="seasonal"`), i.e. yesterday's reading for that slot.
+    # The old fallback (`last_real`: the single latest observation, repeated
+    # for every step) pinned all 24 hours to one level — whatever demand was
+    # when the forecast ran (23:00 for the tracker) — so day-ahead forecasts
+    # came out flat (~200 MW daily swing vs ~2,300 real). Leak-free backtest,
+    # 14 days 2026-11-22..12-05 with as_of=D: hourly MAPE 24.1% -> 8.9%,
+    # peak error 29.9% -> 2.3%. The state engine already used "seasonal".
     #
     # The long lags (lag_24, lag_168, lag_720) still resolve to real
     # historical values via `_lookup_at`, so the model gets real
@@ -338,6 +343,7 @@ def forecast_future(
             step=step,
             overrides=overrides,
             event_effect=event_effect,
+            lag_fallback="seasonal",
         )
 
         X = pd.DataFrame([row], columns=expected_features).fillna(0)
