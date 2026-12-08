@@ -33,6 +33,80 @@ class DemandRecord(Base):
     )
 
 
+class StateDemandRecord(Base):
+    """Generalized multi-state grid demand — one row per state per timestamp.
+
+    Scales Gridalytics beyond Delhi: every non-Delhi state/UT's total demand
+    lands here in long format, keyed by ``state_code`` (e.g. "bihar", "punjab",
+    "uttar_pradesh"). Delhi keeps its own wide ``demand_5min`` table for
+    backward compatibility; new states use this table. Resolution varies by
+    source (Bihar ~1-2 min, Punjab/UP live snapshots polled on an interval).
+    """
+    __tablename__ = "state_demand"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    state_code = Column(String(20), nullable=False, index=True)
+    timestamp = Column(DateTime, nullable=False)
+    demand_mw = Column(Float, nullable=False)
+    frequency_hz = Column(Float)
+    schedule_mw = Column(Float)
+    drawal_mw = Column(Float)
+    source = Column(String(40), default="sldc")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("state_code", "timestamp", name="uq_state_demand_state_ts"),
+        Index("ix_state_demand_state_ts", "state_code", "timestamp"),
+    )
+
+
+class StateDiscomDemandRecord(Base):
+    """DISCOM / sub-region demand for states that publish a breakdown
+    (e.g. Bihar NBPDCL/SBPDCL; Karnataka ESCOMs). Long format, one row per
+    (state, discom, timestamp)."""
+    __tablename__ = "state_demand_discom"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    state_code = Column(String(20), nullable=False, index=True)
+    discom_code = Column(String(30), nullable=False)
+    timestamp = Column(DateTime, nullable=False)
+    demand_mw = Column(Float)
+    source = Column(String(40), default="sldc")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("state_code", "discom_code", "timestamp",
+                         name="uq_state_discom_state_disc_ts"),
+        Index("ix_state_discom_state_ts", "state_code", "timestamp"),
+    )
+
+
+class StatePSPDaily(Base):
+    """Daily per-state power-supply position (the universal fallback).
+
+    Grid-India's daily PSP report carries one row per state/UT — peak demand met,
+    energy met, and shortage — for **every** Indian state. This is the fallback
+    data source for states that have no scrapable per-state SLDC feed (see
+    src/data/scrapers/state_fallback.py and states.py). Long format, one row per
+    (state_code, date). Daily granularity (peak), not sub-hourly.
+    """
+    __tablename__ = "state_psp_daily"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    state_code = Column(String(20), nullable=False, index=True)
+    date = Column(Date, nullable=False)
+    peak_demand_met_mw = Column(Float)
+    energy_met_mu = Column(Float)
+    shortage_mw = Column(Float)
+    source = Column(String(40), default="grid_india_psp")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("state_code", "date", name="uq_state_psp_state_date"),
+        Index("ix_state_psp_state_date", "state_code", "date"),
+    )
+
+
 class WeatherRecord(Base):
     """Hourly weather data from Open-Meteo."""
     __tablename__ = "weather_hourly"
