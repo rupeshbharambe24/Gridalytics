@@ -616,7 +616,8 @@ class MaharashtraSCADAScraper(StateSLDCScraper):
     MAX_MW = 45000.0
     IMG_URL = "https://mahasldc.in/assets/public/scada/report2.jpg"
     # fractional (x0, y0, x1, y1) bounding box of the STATE DEMAND value in the mimic
-    _DEMAND_BOX = (0.565, 0.695, 0.675, 0.742)
+    # (kept inside the value's border: tesseract returns nothing if the frame lines are included)
+    _DEMAND_BOX = (0.587, 0.704, 0.645, 0.7245)
 
     def scrape(self, start_date: date, end_date: date) -> pd.DataFrame:
         resp = self._retry_request(requests.get, self.IMG_URL, headers=_UA, timeout=30)

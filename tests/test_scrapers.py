@@ -105,3 +105,47 @@ class TestHolidayScraper:
         scraper = HolidayScraper()
         df = scraper.scrape(date(2026, 1, 1), date(2026, 12, 31))
         assert set(df[df["name"] == "Diwali"]["date"]) == {date(2026, 11, 8)}
+
+
+class TestStatePSPJob:
+    """The nightly PSP job must use a live source and heal gaps after downtime."""
+
+    def _run(self, monkeypatch, latest):
+        from contextlib import contextmanager
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from src.data import scheduler
+        from src.data.db.models import Base, StatePSPDaily
+
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        if latest:
+            session.add(StatePSPDaily(state_code="punjab", date=latest,
+                                      peak_demand_met_mw=9000, source="energymap_posoco"))
+            session.commit()
+
+        @contextmanager
+        def fake_session():
+            yield session
+
+        calls = []
+        monkeypatch.setattr(scheduler, "get_session", fake_session)
+        monkeypatch.setattr(scheduler.EnergymapPSPScraper, "run",
+                            lambda self, start, end, s: calls.append((start, end)) or 0)
+        scheduler.scrape_state_psp_latest()
+        return calls[0]
+
+    def test_normal_night_rereads_recent_days(self, monkeypatch):
+        yesterday = date.today() - timedelta(days=1)
+        assert self._run(monkeypatch, yesterday) == (yesterday - timedelta(days=4), yesterday)
+
+    def test_catches_up_after_downtime(self, monkeypatch):
+        yesterday = date.today() - timedelta(days=1)
+        latest = yesterday - timedelta(days=30)
+        assert self._run(monkeypatch, latest) == (latest, yesterday)
+
+    def test_catch_up_is_capped(self, monkeypatch):
+        yesterday = date.today() - timedelta(days=1)
+        start, _ = self._run(monkeypatch, yesterday - timedelta(days=400))
+        assert start == yesterday - timedelta(days=90)
