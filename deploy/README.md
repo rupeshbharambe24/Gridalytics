@@ -38,3 +38,15 @@ models and run `gdrive-sync push`.
 the nightly PSP/weather jobs. That's what makes UP/Chhattisgarh/Gujarat accumulate a
 sub-daily series. Run it (or wrap it in its own LaunchAgent) with
 `SLDC_INSECURE_TLS=true` for the TLS-gated states (Bihar/Punjab).
+
+### On Windows
+
+```powershell
+python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
+powershell -ExecutionPolicy Bypass -File deploy\install_scheduler_task.ps1
+```
+
+This registers the **Gridalytics Scheduler** task: it starts at logon and is restarted
+within 15 minutes if it exits. Log: `%LOCALAPPDATA%\Gridalytics\scheduler.log`. Nothing is
+collected while the PC is asleep or you are signed out. Snapshot-only states (Punjab, UP,
+Chhattisgarh, Gujarat, Maharashtra) cannot be backfilled for that time.

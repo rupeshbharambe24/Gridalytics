@@ -18,13 +18,15 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from config import settings
 from src.data.db.session import get_session, create_tables
-from src.data.db.models import DemandRecord, WeatherRecord, AQIRecord, StateDemandRecord
+from src.data.db.models import (
+    DemandRecord, WeatherRecord, AQIRecord, StateDemandRecord, StatePSPDaily,
+)
 from src.data.scrapers.sldc import SLDCScraper
 from src.data.scrapers.open_meteo import OpenMeteoScraper
 from src.data.scrapers.holidays import HolidayScraper
 from src.data.scrapers.aqi import AQIScraper
 from src.data.scrapers.state_sldc import STATE_SCRAPERS, HISTORICAL_STATES
-from src.data.scrapers.state_fallback import GridIndiaStatePSPScraper
+from src.data.scrapers.state_fallback import EnergymapPSPScraper
 from sqlalchemy import func
 
 logging.basicConfig(
@@ -32,6 +34,9 @@ logging.basicConfig(
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
 logger = logging.getLogger("scheduler")
+
+PSP_LOOKBACK_DAYS = 4       # always re-read: reports arrive 1-2 days late
+PSP_MAX_CATCHUP_DAYS = 90   # cap on how far a run reaches back after downtime
 
 
 def scrape_demand_latest():
@@ -81,15 +86,23 @@ def scrape_states_backfill():
 
 
 def scrape_state_psp_latest():
-    """Universal fallback: Grid-India daily PSP (per-state demand) for all states.
+    """Universal fallback: daily PSP (per-state peak/energy) for all states.
 
-    Covers the ~29 states/UTs without a per-state SLDC feed, at daily granularity.
-    Fetches the last few days (PSP reports publish with a 1-2 day lag).
+    Uses energymap's mirror of the NLDC reports: the official host
+    (report.grid-india.in) no longer resolves, so scraping it silently returned
+    nothing. Reports publish with a 1-2 day lag, so we always re-read the last
+    few days, and reach further back after downtime so gaps heal themselves.
     """
     logger.info("Starting state PSP (fallback) scrape")
-    scraper = GridIndiaStatePSPScraper()
+    scraper = EnergymapPSPScraper()
     end = date.today() - timedelta(days=1)
-    start = end - timedelta(days=2)
+    with get_session() as session:
+        latest = session.query(func.max(StatePSPDaily.date)).filter(
+            StatePSPDaily.source == "energymap_posoco").scalar()
+    start = end - timedelta(days=PSP_LOOKBACK_DAYS)
+    if latest is not None:
+        start = min(start, latest)
+    start = max(start, end - timedelta(days=PSP_MAX_CATCHUP_DAYS))
     try:
         with get_session() as session:
             count = scraper.run(start, end, session)
@@ -280,10 +293,11 @@ def start_scheduler():
         misfire_grace_time=3600,
     )
 
-    # Universal fallback: Grid-India per-state daily PSP, nightly (covers all states).
+    # Universal fallback: per-state daily PSP (energymap mirror), covers all states.
+    # Three slots a day because the host may be asleep overnight; re-runs are idempotent.
     scheduler.add_job(
         scrape_state_psp_latest,
-        CronTrigger(hour=4, minute=30),
+        CronTrigger(hour="4,12,20", minute=30),
         id="state_psp_fallback",
         name="State PSP Fallback (all-India daily)",
         misfire_grace_time=7200,
@@ -351,6 +365,7 @@ def start_scheduler():
     # Run scrapers immediately on startup
     scrape_demand_latest()
     scrape_states_latest()
+    scrape_state_psp_latest()
     scrape_weather_latest()
     scrape_weather_forecast()
     scrape_aqi_latest()
