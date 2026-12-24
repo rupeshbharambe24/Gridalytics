@@ -101,7 +101,7 @@ const METRICS = [
 // champion model vs the persistence baseline. Lower MAPE is better.
 const ACCURACY = [
   { res: "Daily (peak)", model: "3.92%", base: "5.05%", champ: "LightGBM" },
-  { res: "Hourly", model: "1.31%", base: "3.43%", champ: "LightGBM" },
+  { res: "Hourly", model: "3.35%", base: "5.67%", champ: "LightGBM" },
   { res: "5-minute", model: "0.45%", base: "0.68%", champ: "XGBoost" },
 ];
 

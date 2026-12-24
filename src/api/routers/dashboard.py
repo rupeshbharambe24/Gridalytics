@@ -18,7 +18,7 @@ from src.api.schemas import (
     HeatmapResponse, AnomalyResponse, AnomalyItem,
     ModelPerformanceResponse,
 )
-from src.api.model_registry import get_available_models
+from src.api.model_registry import get_available_models, get_model
 from src.evaluation.metrics import classify_delhi_season
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,6 @@ def get_live_dashboard(db: Session = Depends(get_db)):
     forecast_1h_lo = None
     forecast_1h_hi = None
     try:
-        from src.api.model_registry import get_model
         from src.forecasting.future import forecast_future
 
         model = get_model("hourly")
@@ -247,6 +246,7 @@ def get_model_performance(db: Session = Depends(get_db)):
     from pathlib import Path
 
     available = get_available_models()
+    champion = get_model("hourly")
 
     # Read actual model metadata from disk
     all_models = []
@@ -290,7 +290,7 @@ def get_model_performance(db: Session = Depends(get_db)):
 
     return {
         "champion": {
-            "name": "xgboost" if "hourly_xgboost" in available else "lightgbm",
+            "name": champion.name if champion else "none",
             "hourly_mape": rolling_mape,
             "tracked_days": tracked_days,
         },

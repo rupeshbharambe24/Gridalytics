@@ -169,6 +169,16 @@ def train_all_models(skip: bool = False) -> dict:
                 log.error(traceback.format_exc())
                 results[res] = f"failed: {e}"
 
+    # the hourly model that is served by default
+    with StepTimer("train day-ahead"):
+        try:
+            from scripts.train_day_ahead import train_day_ahead
+            results["day_ahead"] = "ok" if train_day_ahead() else "failed: no better than copying yesterday"
+        except Exception as e:
+            log.error(f"Training day-ahead failed: {e}")
+            log.error(traceback.format_exc())
+            results["day_ahead"] = f"failed: {e}"
+
     with StepTimer("train 5min"):
         try:
             train_5min()
@@ -213,7 +223,9 @@ def predict_and_log(session, days_ahead: int = 7, days_back: int = 0) -> int:
     for day_offset in range(-days_back, days_ahead):
         target = today + timedelta(days=day_offset)
         try:
-            result = forecast_future("hourly", target, model, session)
+            # today and earlier: only what was known when the day began
+            as_of = target if target <= today else None
+            result = forecast_future("hourly", target, model, session, as_of=as_of)
         except Exception as e:
             log.error(f"Forecast failed for {target}: {e}")
             continue

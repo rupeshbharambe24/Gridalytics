@@ -12,8 +12,10 @@ def load_models():
     """Load trained models at startup."""
     from src.models.lightgbm_model import LightGBMForecaster
     from src.models.xgboost_model import XGBoostForecaster
+    from src.models.day_ahead_model import DayAheadForecaster
 
-    loaders = [("lightgbm", LightGBMForecaster), ("xgboost", XGBoostForecaster)]
+    loaders = [("day_ahead", DayAheadForecaster),
+               ("lightgbm", LightGBMForecaster), ("xgboost", XGBoostForecaster)]
     # Optional heavier models — only loaded if their artifacts exist on disk.
     # Guarded so a missing statsmodels/torch never breaks API startup.
     try:
@@ -48,12 +50,14 @@ def load_models():
                 except Exception as e:
                     logger.error(f"Failed to load {model_name}/{resolution}: {e}")
 
-    # Create ensemble from loaded models for each resolution
+    # Create ensemble from loaded models for each resolution. The day-ahead model
+    # takes different inputs from the one-step models, so it cannot be averaged in.
     from src.models.ensemble import EnsembleForecaster
 
     for resolution in ["5min", "hourly", "daily"]:
         res_models = [v for k, v in _models.items()
-                      if k.startswith(f"{resolution}_") and "ensemble" not in k]
+                      if k.startswith(f"{resolution}_")
+                      and "ensemble" not in k and "day_ahead" not in k]
         if len(res_models) >= 2:
             ensemble = EnsembleForecaster(res_models, resolution=resolution)
             ensemble.is_fitted = True
@@ -80,12 +84,15 @@ def get_model(resolution: str, model_name: str | None = None):
         key = f"{resolution}_{model_name}"
         return _models.get(key)
 
-    # Prefer LightGBM: it is the reliably-serializable Delhi model. XGBoost is
+    # The day-ahead model is the only one trained for what is served: demand hours
+    # or days ahead (docs/day_ahead_model.md).
+    #
+    # Of the one-step models, prefer LightGBM: it is the reliably-serializable Delhi model. XGBoost is
     # currently unusable in this environment (xgboost 2.1.4 × sklearn 1.9.1 both
     # fails to save and reloads a corrupt model that predicts ~0 — see
     # docs/model_serving.md); keep it reachable by explicit name for comparison,
     # but never let it become the default served model by accident.
-    for name in ["lightgbm", "xgboost"]:
+    for name in ["day_ahead", "lightgbm", "xgboost"]:
         key = f"{resolution}_{name}"
         if key in _models:
             return _models[key]

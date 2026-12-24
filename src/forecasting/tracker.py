@@ -15,8 +15,9 @@ import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from src.data.db.models import DemandRecord, PredictionLog, WeatherRecord, HolidayRecord
+from src.data.db.models import DemandRecord, PredictionLog, PredictionLogHourly, WeatherRecord, HolidayRecord
 from src.api.model_registry import get_model
+from src.forecasting.day_ahead import forecast_days
 from src.forecasting.future import forecast_future
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,9 @@ logger = logging.getLogger(__name__)
 
 def _predict_for_date(target_date: date, model, session: Session, resolution: str) -> dict | None:
     """Generate prediction using historical pipeline (for past dates) or future engine."""
-    from src.data.db.models import DemandRecord
+    if model.name == "day_ahead":
+        return forecast_days(model, session, [target_date], evening_before=True)[target_date]
+
     from sqlalchemy import func as sqlfunc
 
     last_data = session.query(sqlfunc.max(DemandRecord.timestamp)).scalar()
@@ -70,6 +73,42 @@ def _predict_for_date(target_date: date, model, session: Session, resolution: st
         return forecast_future(resolution, target_date, model, session)
 
 
+def _record_hours(target_date: date, model_name: str, result: dict, is_holiday: bool, session: Session) -> None:
+    """Store the forecast for each hour, so the day can be scored hour by hour."""
+    session.query(PredictionLogHourly).filter(
+        PredictionLogHourly.target_date == target_date,
+        PredictionLogHourly.model_name == model_name,
+    ).delete()
+    for ts, mw, lower, upper in zip(result["timestamps"], result["predicted_mw"],
+                                    result["lower_bound_mw"], result["upper_bound_mw"]):
+        session.add(PredictionLogHourly(
+            target_date=target_date, target_hour=datetime.fromisoformat(ts).hour,
+            model_name=model_name, resolution="hourly", predicted_mw=mw,
+            predicted_lower_mw=lower, predicted_upper_mw=upper, is_holiday=is_holiday,
+        ))
+
+
+def _score_hours(log: PredictionLog, hourly_actual: dict, session: Session) -> tuple[float, float] | None:
+    """Fill in actuals per hour. Returns (MAPE %, MAE MW), or None without hourly rows."""
+    scored = []
+    for r in session.query(PredictionLogHourly).filter(
+        PredictionLogHourly.target_date == log.target_date,
+        PredictionLogHourly.model_name == log.model_name,
+    ):
+        actual = hourly_actual.get(r.target_hour)
+        if not actual:
+            continue
+        r.actual_mw = float(actual)
+        r.abs_error_mw = abs(r.predicted_mw - r.actual_mw)
+        r.pct_error = (r.predicted_mw - r.actual_mw) / r.actual_mw * 100
+        r.in_interval = bool(r.predicted_lower_mw <= r.actual_mw <= r.predicted_upper_mw)
+        scored.append(r)
+    if not scored:
+        return None
+    return (float(np.mean([abs(r.pct_error) for r in scored])),
+            float(np.mean([r.abs_error_mw for r in scored])))
+
+
 def record_prediction(target_date: date, session: Session, resolution: str = "hourly") -> PredictionLog | None:
     """Make a prediction for target_date and store it in the log."""
     model = get_model(resolution)
@@ -109,6 +148,9 @@ def record_prediction(target_date: date, session: Session, resolution: str = "ho
         WeatherRecord.timestamp < datetime.combine(target_date + timedelta(days=1), datetime.min.time()),
     ).scalar()
 
+    if resolution == "hourly":
+        _record_hours(target_date, model.name, result, len(holidays) > 0, session)
+
     if existing:
         # Update existing row with prediction
         existing.predicted_peak_mw = max(preds)
@@ -139,19 +181,27 @@ def record_prediction(target_date: date, session: Session, resolution: str = "ho
 
 
 def fill_actuals(target_date: date, session: Session) -> PredictionLog | None:
-    """Fill in actual demand values for a date where we have predictions."""
-    log = session.query(PredictionLog).filter(
-        PredictionLog.target_date == target_date,
-    ).first()
+    """Fill in actual demand for every model's prediction of a date.
 
-    if not log:
+    Returns the last log filled, or None if there was nothing to fill it with.
+    """
+    logs = session.query(PredictionLog).filter(PredictionLog.target_date == target_date).all()
+    if not logs:
         logger.info(f"No prediction log for {target_date}")
         return None
 
-    if log.actual_peak_mw is not None:
-        logger.info(f"Actuals already filled for {target_date}")
-        return log
+    result = None
+    for log in logs:
+        if log.actual_peak_mw is not None:
+            logger.info(f"Actuals already filled for {target_date} ({log.model_name})")
+            result = log
+        else:
+            result = _fill_log(log, session) or result
+    return result
 
+
+def _fill_log(log: PredictionLog, session: Session) -> PredictionLog | None:
+    target_date = log.target_date
     # Query actual demand for that day
     start = datetime.combine(target_date, datetime.min.time())
     end = datetime.combine(target_date + timedelta(days=1), datetime.min.time())
@@ -189,15 +239,19 @@ def fill_actuals(target_date: date, session: Session) -> PredictionLog | None:
     peak_error = log.predicted_peak_mw - actual_peak if log.predicted_peak_mw else None
     avg_error = log.predicted_avg_mw - actual_avg if log.predicted_avg_mw else None
 
-    # MAPE: compare hourly predicted vs hourly actual
-    mape_errors = []
-    if log.predicted_avg_mw and actual_avg > 0:
-        mape_errors.append(abs((log.predicted_avg_mw - actual_avg) / actual_avg))
-    if log.predicted_peak_mw and actual_peak > 0:
-        mape_errors.append(abs((log.predicted_peak_mw - actual_peak) / actual_peak))
-    mape = np.mean(mape_errors) * 100 if mape_errors else None
-
-    mae = abs(avg_error) if avg_error is not None else None
+    # Score every hour. Rows from before hourly forecasts were logged only have the
+    # day's average and peak, which hides errors that cancel out over the day.
+    hourly_score = _score_hours(log, hourly_avg, session)
+    if hourly_score:
+        mape, mae = hourly_score
+    else:
+        errors = []
+        if log.predicted_avg_mw and actual_avg > 0:
+            errors.append(abs((log.predicted_avg_mw - actual_avg) / actual_avg))
+        if log.predicted_peak_mw and actual_peak > 0:
+            errors.append(abs((log.predicted_peak_mw - actual_peak) / actual_peak))
+        mape = np.mean(errors) * 100 if errors else None
+        mae = abs(avg_error) if avg_error is not None else None
 
     # Auto-generate notes
     notes = []

@@ -38,7 +38,11 @@ RENAMES = {
     "precipitation": "precipitation_mm",
     "cloudcover": "cloud_cover_pct",
     "windspeed_10m": "wind_speed_10m",
+    "cloud_cover": "cloud_cover_pct",
 }
+
+# Forecasts as they were issued on earlier days
+PREVIOUS_RUNS_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 
 COLUMNS = [
     "temperature_2m", "relative_humidity_2m", "dew_point_2m", "precipitation_mm",
@@ -129,6 +133,38 @@ class OpenMeteoScraper(BaseScraper):
         df = df.rename(columns=RENAMES)
 
         return df
+
+    def scrape_past_forecasts(self, start: date, end: date, lead_days: list[int]) -> dict[int, pd.DataFrame]:
+        """Weather forecasts issued 1-7 days ahead, for backtests.
+
+        Returns {lead_days: hourly weather indexed by timestamp}. Fetched a month
+        at a time: longer requests time out.
+        """
+        names = ["temperature_2m", "relative_humidity_2m", "dew_point_2m", "precipitation",
+                 "cloud_cover", "wind_speed_10m", "shortwave_radiation"]
+
+        def fetch(params):
+            response = httpx.get(PREVIOUS_RUNS_URL, params=params, timeout=60.0)
+            response.raise_for_status()
+            return response.json()["hourly"]
+
+        months = []
+        for month in pd.period_range(start, end, freq="M"):
+            body = self._retry_request(fetch, {
+                "latitude": settings.DELHI_LAT,
+                "longitude": settings.DELHI_LON,
+                "start_date": max(month.start_time.date(), start).isoformat(),
+                "end_date": min(month.end_time.date(), end).isoformat(),
+                "hourly": ",".join(f"{n}_previous_day{d}" for d in lead_days for n in names),
+                "timezone": "Asia/Kolkata",
+            })
+            months.append(pd.DataFrame(body))
+        df = pd.concat(months)
+        df.index = pd.to_datetime(df.pop("time"))
+        return {
+            d: df[[f"{n}_previous_day{d}" for n in names]].set_axis([RENAMES.get(n, n) for n in names], axis=1)
+            for d in lead_days
+        }
 
     def validate(self, df: pd.DataFrame) -> pd.DataFrame:
         """Validate weather data quality."""

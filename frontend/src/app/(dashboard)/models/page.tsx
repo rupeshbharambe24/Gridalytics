@@ -14,8 +14,11 @@ import { PageHeader } from "@/components/layout/page-header";
 // docs/classical_models.md. They add modelling diversity, not accuracy.
 const CV_METRICS: Record<string, { mape: string; rmse: string; r2: string; folds: number; type: string }> = {
   "5min_lightgbm": { mape: "—", rmse: "—", r2: "—", folds: 10, type: "Gradient Boosting (re-measuring, leak-free)" },
-  "hourly_xgboost": { mape: "1.32%", rmse: "97.9 MW", r2: "0.9775", folds: 12, type: "Gradient Boosting" },
-  "hourly_lightgbm": { mape: "1.31%", rmse: "95.8 MW", r2: "0.9782", folds: 12, type: "Gradient Boosting" },
+  // Whole days forecast from the evening before — see docs/day_ahead_model.md.
+  // The other hourly models are scored one hour ahead, so their numbers are lower.
+  "hourly_day_ahead": { mape: "3.35%", rmse: "225.4 MW", r2: "0.9747", folds: 4, type: "Gradient Boosting (day ahead)" },
+  "hourly_xgboost": { mape: "1.32%", rmse: "97.9 MW", r2: "0.9775", folds: 12, type: "Gradient Boosting (one hour ahead)" },
+  "hourly_lightgbm": { mape: "1.31%", rmse: "95.8 MW", r2: "0.9782", folds: 12, type: "Gradient Boosting (one hour ahead)" },
   "daily_lightgbm": { mape: "3.92%", rmse: "271.6 MW", r2: "0.6873", folds: 12, type: "Gradient Boosting" },
   "daily_neuralprophet": { mape: "6.60%", rmse: "391.9 MW", r2: "0.6075", folds: 0, type: "Neural + Decomposition" },
   "hourly_lstm": { mape: "3.76%", rmse: "258.4 MW", r2: "0.9047", folds: 0, type: "Deep Learning (PyTorch)" },
@@ -24,7 +27,7 @@ const CV_METRICS: Record<string, { mape: string; rmse: string; r2: string; folds
 };
 
 // Champion models by resolution
-const CHAMPIONS = new Set(["5min_lightgbm", "hourly_xgboost", "daily_lightgbm"]);
+const CHAMPIONS = new Set(["5min_lightgbm", "hourly_day_ahead", "daily_lightgbm"]);
 
 export default function ModelsPage() {
   const { data: perf, loading: perfLoading } = useFetch(getModelPerformance);

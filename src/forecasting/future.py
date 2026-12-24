@@ -37,6 +37,7 @@ from sqlalchemy import func
 from src.data.db.models import (
     DemandRecord, StateDemandRecord, StatePSPDaily, WeatherRecord, HolidayRecord,
 )
+from src.forecasting.day_ahead import forecast_days
 from src.data.scrapers.open_meteo import COLUMNS as WEATHER_COLUMNS, OpenMeteoScraper
 from src.features.temporal import LAG_CONFIGS
 from src.features.rolling import WINDOW_CONFIGS
@@ -253,6 +254,33 @@ def _event_effect_for_date(
         return 0.0
 
 
+def reject_collapsed(
+    predictions: list[float], recent: pd.Series, model, resolution: str, target_date: date
+) -> None:
+    """Raise if a day's forecast is what a corrupt model produces.
+
+    The [500, 12000] MW clip keeps a healthy forecast inside Delhi's physical
+    envelope, but it also silently FLOORS a broken model's ~0 output to 500.
+    That once stored a flat 500 MW day (actual ~4000) as if it were a real
+    forecast — a corrupt XGBoost reload whose learned base_score was lost.
+    A day whose peak sits below the recent observed demand floor, or that
+    spends most of its steps pinned to the clip floor, is not a forecast; it
+    is a dead model. Fail loudly so the caller records nothing rather than a
+    plausible-looking lie.
+    """
+    recent_floor = float(recent.min()) if not recent.empty else 500.0
+    n_floored = sum(1 for p in predictions if p <= 500.0)
+    day_peak = max(predictions) if predictions else 0.0
+    if day_peak < recent_floor or n_floored > 0.4 * max(1, len(predictions)):
+        raise ValueError(
+            f"{getattr(model, 'name', 'model')} produced a collapsed {resolution} "
+            f"forecast for {target_date}: peak={day_peak:.0f} MW, "
+            f"{n_floored}/{len(predictions)} steps at the floor, recent "
+            f"observed demand floor={recent_floor:.0f} MW — model likely corrupt; "
+            f"refusing to emit it."
+        )
+
+
 def forecast_future(
     resolution: str,
     target_date: date,
@@ -269,6 +297,9 @@ def forecast_future(
     leave it None (use everything available).
     """
     logger.info(f"Future forecast: {resolution} for {target_date}")
+
+    if getattr(model, "name", None) == "day_ahead":
+        return forecast_days(model, session, [target_date], overrides, as_of)[target_date]
 
     if not hasattr(model, "feature_names") or not model.feature_names:
         raise ValueError("Model does not expose feature_names")
@@ -359,27 +390,7 @@ def forecast_future(
         all_lower.append(round(lo, 1))
         all_upper.append(round(hi, 1))
 
-    # ── corruption / collapse guard ──────────────────────────────────────
-    # The per-step clip above keeps a healthy forecast inside Delhi's physical
-    # envelope, but it also silently FLOORS a broken model's ~0 output to 500.
-    # That once stored a flat 500 MW day (actual ~4000) as if it were a real
-    # forecast — a corrupt XGBoost reload whose learned base_score was lost.
-    # A day whose peak sits below the recent observed demand floor, or that
-    # spends most of its steps pinned to the clip floor, is not a forecast; it
-    # is a dead model. Fail loudly so the caller records nothing rather than a
-    # plausible-looking lie.
-    recent = history.tail(max(1, 7 * len(timestamps)))
-    recent_floor = float(recent.min()) if not recent.empty else 500.0
-    n_floored = sum(1 for p in all_predictions if p <= 500.0)
-    day_peak = max(all_predictions) if all_predictions else 0.0
-    if day_peak < recent_floor or n_floored > 0.4 * max(1, len(all_predictions)):
-        raise ValueError(
-            f"{getattr(model, 'name', 'model')} produced a collapsed {resolution} "
-            f"forecast for {target_date}: peak={day_peak:.0f} MW, "
-            f"{n_floored}/{len(all_predictions)} steps at the floor, recent "
-            f"observed demand floor={recent_floor:.0f} MW — model likely corrupt; "
-            f"refusing to emit it."
-        )
+    reject_collapsed(all_predictions, history.tail(max(1, 7 * len(timestamps))), model, resolution, target_date)
 
     return {
         "timestamps": [str(t) for t in timestamps],
