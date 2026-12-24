@@ -74,14 +74,18 @@ class TestFeatures:
         assert feats(demand, make_weather(), self.TARGET, self.ORIGIN).base_mw == pytest.approx(4321.0)
 
     def test_same_features_in_training_and_live(self):
-        """Training sees years at once, a live forecast sees a few weeks."""
-        demand, weather = make_demand(), make_weather()
+        """Training sees years at once, a live forecast sees a few weeks.
+
+        Exactly the same: a difference in the last digit can tip a tree split.
+        """
+        demand, weather = make_demand(), make_weather().round(1)  # as Open-Meteo reports it
         targets = pd.date_range("2026-07-12", periods=240, freq="h")
-        bulk = build_features(demand, weather, NO_HOLIDAYS, targets, targets - pd.Timedelta(hours=20))
-        live = feats(demand[self.TARGET - pd.Timedelta(days=30):self.ORIGIN],
-                     weather[self.TARGET - pd.Timedelta(days=30):self.TARGET],
-                     self.TARGET, self.TARGET - pd.Timedelta(hours=20))
-        pd.testing.assert_series_equal(bulk.loc[self.TARGET], live, check_names=False)
+        origins = targets - pd.Timedelta(hours=20)
+        bulk = build_features(demand, weather, NO_HOLIDAYS, targets, origins)
+        recent = pd.Timestamp("2026-06-07")
+        live = build_features(demand[recent:], weather[recent:], NO_HOLIDAYS, targets, origins)
+        assert bulk.notna().all().all()
+        pd.testing.assert_frame_equal(bulk, live, check_exact=True)
 
     def test_holiday_can_be_forced_on_and_off(self):
         hol = pd.DataFrame({"date": [date(2026, 7, 20)], "type": ["national"], "category": ["government"]})

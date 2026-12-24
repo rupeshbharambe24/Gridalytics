@@ -120,4 +120,6 @@ def build_features(
     f["rain_6h"] = at(mean(x, 6, 3), t)
     f["rain_6h_vs_base"] = f["rain_6h"] - at(mean(p, 6, 3), base)
 
-    return pd.DataFrame(f, index=targets).astype(float)
+    # Running means depend on where the data starts, in the last digits. Without
+    # rounding, that is enough to tip a tree split and change a forecast.
+    return pd.DataFrame(f, index=targets).astype(float).round(8)

@@ -36,17 +36,17 @@ Mean hourly error (MAPE), 2 January to 23 December 2026:
 
 | Forecast for | Model | Copy latest day | Copy last week | Days better than copying latest day | 90% interval holds |
 |:--|--:|--:|--:|--:|--:|
-| Tomorrow | **3.35%** | 5.67% | 11.01% | 255 of 321 | 90.8% |
-| 2 days ahead | **4.37%** | 7.65% | 10.95% | 261 of 321 | 90.2% |
-| 4 days ahead | **5.65%** | 10.06% | 10.95% | 266 of 320 | 89.5% |
-| 7 days ahead | **7.05%** | 10.99% | 10.99% | 260 of 323 | 88.2% |
+| Tomorrow | **3.33%** | 5.67% | 11.01% | 260 of 321 | 90.6% |
+| 2 days ahead | **4.35%** | 7.65% | 10.95% | 262 of 321 | 90.1% |
+| 4 days ahead | **5.65%** | 10.06% | 10.95% | 268 of 320 | 89.4% |
+| 7 days ahead | **7.14%** | 10.99% | 10.99% | 253 of 323 | 87.7% |
 
-For tomorrow, the error in the day's peak is 3.05%, against 5.0% for copying. By
-month the hourly error runs from 2.0% (December) to 4.4% (March). On the 20 days
-where the old model scored 8.67%, this one scores 2.12%.
+For tomorrow, the error in the day's peak is 3.0%, against 5.0% for copying. By
+month the hourly error runs from 2.0% (December) to 4.4% (October). Over 17 November to
+8 December, where the old model scored 8.67%, this one scores 2.18%.
 
 **Holidays are the weak spot.** The 21 national holidays and festivals in the test
-average 6.3% (copying: 8.0%), against 3.1% on other days. The worst day was Holi,
+average 6.2% (copying: 8.0%), against 3.1% on other days. The worst day was Holi,
 4 March, at 22%.
 
 How it was measured: four periods, each forecast by a model trained only on

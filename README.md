@@ -45,7 +45,7 @@ page or the [pipeline walkthrough](https://rupeshbharambe24.github.io/Gridalytic
 
 | State | Resolutions | Champion | Leak-free MAPE | vs Persistence | DISCOM-level |
 |:--|:--|:--|--:|--:|:--:|
-| **Delhi** (reference) | daily · hourly · 5-min | LightGBM / XGBoost | 3.92% / 3.35% / 0.45% | 5.05 / 5.67 / 0.68% | ✅ |
+| **Delhi** (reference) | daily · hourly · 5-min | LightGBM / XGBoost | 3.92% / 3.33% / 0.45% | 5.05 / 5.67 / 0.68% | ✅ |
 | **Karnataka** | hourly | XGBoost (served via LightGBM) | 2.46% | 4.70% | ✅ (live) |
 
 **Rollout across 36 states/UTs:**
@@ -70,7 +70,7 @@ actually matters for short-term load forecasting.
 | Resolution | Champion | MAPE (leak-free) | Persistence MAPE | RMSE | R² |
 |:--|:--|--:|--:|--:|--:|
 | **Daily (peak)** | LightGBM | **3.92%** | 5.05% | 271.6 MW | 0.69 |
-| **Hourly, day ahead** | LightGBM | **3.35%** | 5.67% | 225.4 MW | 0.97 |
+| **Hourly, day ahead** | LightGBM | **3.33%** | 5.67% | 225.8 MW | 0.97 |
 | Hourly, one hour ahead (not served) | LightGBM | 1.31% | 3.43% | 95.8 MW | 0.98 |
 | **5-minute** | XGBoost | **0.45%** | 0.68% | 28.9 MW | 0.997 |
 

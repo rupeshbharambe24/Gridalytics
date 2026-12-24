@@ -65,43 +65,43 @@
   },
   "rounds": 300,
   "band_offsets": [
-    0.016033013768953556,
-    0.026727119114085048,
-    0.03828577128433783,
-    0.055855400946840085
+    0.014920413531998845,
+    0.027107806444430046,
+    0.03814587448405493,
+    0.052186012250043705
   ],
   "metrics": {
     "1": {
       "days": 321,
-      "mape": 3.35,
+      "mape": 3.33,
       "mape_copy_latest_day": 5.67,
       "mape_copy_last_week": 11.01,
-      "days_better_than_copy_latest_day": 255,
-      "interval_90_coverage_pct": 90.8
+      "days_better_than_copy_latest_day": 260,
+      "interval_90_coverage_pct": 90.6
     },
     "2": {
       "days": 321,
-      "mape": 4.37,
+      "mape": 4.35,
       "mape_copy_latest_day": 7.65,
       "mape_copy_last_week": 10.95,
-      "days_better_than_copy_latest_day": 261,
-      "interval_90_coverage_pct": 90.2
+      "days_better_than_copy_latest_day": 262,
+      "interval_90_coverage_pct": 90.1
     },
     "4": {
       "days": 320,
       "mape": 5.65,
       "mape_copy_latest_day": 10.06,
       "mape_copy_last_week": 10.95,
-      "days_better_than_copy_latest_day": 266,
-      "interval_90_coverage_pct": 89.5
+      "days_better_than_copy_latest_day": 268,
+      "interval_90_coverage_pct": 89.4
     },
     "7": {
       "days": 323,
-      "mape": 7.05,
+      "mape": 7.14,
       "mape_copy_latest_day": 10.99,
       "mape_copy_last_week": 10.99,
-      "days_better_than_copy_latest_day": 260,
-      "interval_90_coverage_pct": 88.2
+      "days_better_than_copy_latest_day": 253,
+      "interval_90_coverage_pct": 87.7
     },
     "backtest_from": "2026-01-02",
     "backtest_to": "2026-12-23",

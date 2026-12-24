@@ -16,7 +16,7 @@ const CV_METRICS: Record<string, { mape: string; rmse: string; r2: string; folds
   "5min_lightgbm": { mape: "—", rmse: "—", r2: "—", folds: 10, type: "Gradient Boosting (re-measuring, leak-free)" },
   // Whole days forecast from the evening before — see docs/day_ahead_model.md.
   // The other hourly models are scored one hour ahead, so their numbers are lower.
-  "hourly_day_ahead": { mape: "3.35%", rmse: "225.4 MW", r2: "0.9747", folds: 4, type: "Gradient Boosting (day ahead)" },
+  "hourly_day_ahead": { mape: "3.33%", rmse: "225.8 MW", r2: "0.9746", folds: 4, type: "Gradient Boosting (day ahead)" },
   "hourly_xgboost": { mape: "1.32%", rmse: "97.9 MW", r2: "0.9775", folds: 12, type: "Gradient Boosting (one hour ahead)" },
   "hourly_lightgbm": { mape: "1.31%", rmse: "95.8 MW", r2: "0.9782", folds: 12, type: "Gradient Boosting (one hour ahead)" },
   "daily_lightgbm": { mape: "3.92%", rmse: "271.6 MW", r2: "0.6873", folds: 12, type: "Gradient Boosting" },
