@@ -6,7 +6,7 @@ FREE - no API key required.
 Provides hourly weather data for Delhi (28.7041, 77.1025).
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 import pandas as pd
@@ -16,6 +16,11 @@ from config import settings
 from src.data.db.models import WeatherRecord
 from .base import BaseScraper
 
+# Weather timestamps are IST; WeatherRecord.created_at is UTC.
+IST_OFFSET = timedelta(hours=5, minutes=30)
+
+# The archive revises its most recent days, so they are always read again.
+RECHECK_DAYS = 5
 
 # Parameters to fetch from Open-Meteo
 HOURLY_PARAMS = [
@@ -27,6 +32,25 @@ HOURLY_PARAMS = [
     "windspeed_10m",
     "shortwave_radiation",
 ]
+
+# Open-Meteo name -> weather_hourly column, where they differ
+RENAMES = {
+    "precipitation": "precipitation_mm",
+    "cloudcover": "cloud_cover_pct",
+    "windspeed_10m": "wind_speed_10m",
+}
+
+COLUMNS = [
+    "temperature_2m", "relative_humidity_2m", "dew_point_2m", "precipitation_mm",
+    "cloud_cover_pct", "wind_speed_10m", "shortwave_radiation",
+]
+
+
+def is_forecast(timestamp: datetime, fetched_at_utc: datetime | None) -> bool:
+    """True if a stored row was fetched before its hour had finished."""
+    if fetched_at_utc is None:
+        return False
+    return fetched_at_utc + IST_OFFSET < timestamp + timedelta(hours=1)
 
 
 class OpenMeteoScraper(BaseScraper):
@@ -68,11 +92,7 @@ class OpenMeteoScraper(BaseScraper):
         df["timestamp"] = pd.to_datetime(df["time"])
         df = df.drop(columns=["time"])
 
-        # Rename columns to match DB schema
-        df = df.rename(columns={
-            "precipitation": "precipitation_mm",
-            "cloudcover": "cloud_cover_pct",
-        })
+        df = df.rename(columns=RENAMES)
 
         return df
 
@@ -106,10 +126,7 @@ class OpenMeteoScraper(BaseScraper):
         df = pd.DataFrame(data["hourly"])
         df["timestamp"] = pd.to_datetime(df["time"])
         df = df.drop(columns=["time"])
-        df = df.rename(columns={
-            "precipitation": "precipitation_mm",
-            "cloudcover": "cloud_cover_pct",
-        })
+        df = df.rename(columns=RENAMES)
 
         return df
 
@@ -141,28 +158,69 @@ class OpenMeteoScraper(BaseScraper):
 
         return df.reset_index(drop=True)
 
-    def upsert(self, df: pd.DataFrame, session: Session) -> int:
-        """Insert weather records, skip duplicates."""
-        count = 0
-        for _, row in df.iterrows():
-            exists = session.query(WeatherRecord).filter(
-                WeatherRecord.timestamp == row["timestamp"]
-            ).first()
+    def upsert(self, df: pd.DataFrame, session: Session, forecast: bool = False) -> int:
+        """Store weather and return the number of rows written.
 
-            if not exists:
-                record = WeatherRecord(
-                    timestamp=row["timestamp"],
-                    temperature_2m=row.get("temperature_2m"),
-                    relative_humidity_2m=row.get("relative_humidity_2m"),
-                    dew_point_2m=row.get("dew_point_2m"),
-                    precipitation_mm=row.get("precipitation_mm"),
-                    cloud_cover_pct=row.get("cloud_cover_pct"),
-                    wind_speed_10m=row.get("windspeed_10m"),
-                    shortwave_radiation=row.get("shortwave_radiation"),
-                    source="open_meteo",
-                )
+        What happened replaces whatever is stored. A forecast (`forecast=True`)
+        replaces an older forecast, never something that already happened.
+        """
+        # An hour the archive has not filled in yet must not blank out a forecast.
+        df = df.dropna(subset=["temperature_2m"])
+        if df.empty:
+            return 0
+
+        stored = {
+            r.timestamp: r
+            for r in session.query(WeatherRecord).filter(
+                WeatherRecord.timestamp >= df["timestamp"].min().to_pydatetime(),
+                WeatherRecord.timestamp <= df["timestamp"].max().to_pydatetime(),
+            )
+        }
+        now = datetime.utcnow()
+        count = 0
+        for row in df.to_dict("records"):
+            ts = row["timestamp"].to_pydatetime()
+            record = stored.get(ts)
+            if record is None:
+                record = WeatherRecord(timestamp=ts, source="open_meteo")
                 session.add(record)
-                count += 1
+            elif forecast and not is_forecast(ts, record.created_at):
+                continue
+            for col in COLUMNS:
+                value = row.get(col)
+                if pd.notna(value):
+                    setattr(record, col, float(value))
+            record.created_at = now
+            count += 1
 
         session.flush()
         return count
+
+    def update_actuals(self, session: Session, today: date | None = None) -> int:
+        """Bring stored weather up to yesterday from the archive.
+
+        Starts at the oldest day that still holds a forecast, or where the data
+        stops, whichever is earlier. It cannot start at the newest stored row:
+        forecasts always reach past today.
+        """
+        today = today or date.today()
+        midnight = datetime.combine(today, datetime.min.time())
+        past = (
+            session.query(WeatherRecord.timestamp, WeatherRecord.created_at)
+            .filter(WeatherRecord.timestamp < midnight)
+            .all()
+        )
+        if past:
+            forecasts = [ts for ts, fetched in past if is_forecast(ts, fetched)]
+            start = min([max(ts for ts, _ in past)] + forecasts).date()
+            start = min(start, today - timedelta(days=RECHECK_DAYS))
+        else:
+            start = today - timedelta(days=30)
+        return self.run(start, today - timedelta(days=1), session)
+
+    def update_forecast(self, session: Session, days: int = 7) -> int:
+        """Store the latest forecast for the coming days."""
+        df = self.scrape_forecast(days=days)
+        if df.empty:
+            return 0
+        return self.upsert(self.validate(df), session, forecast=True)

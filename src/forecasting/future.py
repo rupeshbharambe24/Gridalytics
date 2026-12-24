@@ -37,7 +37,7 @@ from sqlalchemy import func
 from src.data.db.models import (
     DemandRecord, StateDemandRecord, StatePSPDaily, WeatherRecord, HolidayRecord,
 )
-from src.data.scrapers.open_meteo import OpenMeteoScraper
+from src.data.scrapers.open_meteo import COLUMNS as WEATHER_COLUMNS, OpenMeteoScraper
 from src.features.temporal import LAG_CONFIGS
 from src.features.rolling import WINDOW_CONFIGS
 
@@ -92,50 +92,42 @@ def _get_history_at_resolution(
 
 
 def _get_weather_for_range(session: Session, start: date, end: date) -> pd.DataFrame:
-    """Return weather in [start, end] as a DataFrame indexed by hour.
+    """Return weather for every hour in [start, end], indexed by hour.
 
-    Order of preference: DB rows → Open-Meteo forecast API → climatology.
+    Hours the database does not have are filled from the Open-Meteo forecast
+    API, then from climatology.
     """
-    weather_records = (
+    records = (
         session.query(WeatherRecord)
         .filter(WeatherRecord.timestamp >= datetime.combine(start, datetime.min.time()))
         .filter(WeatherRecord.timestamp <= datetime.combine(end, datetime.max.time()))
         .order_by(WeatherRecord.timestamp)
         .all()
     )
-
-    if weather_records:
-        df = pd.DataFrame([{
-            "timestamp": r.timestamp,
-            "temperature_2m": r.temperature_2m,
-            "relative_humidity_2m": r.relative_humidity_2m,
-            "dew_point_2m": r.dew_point_2m,
-            "precipitation_mm": r.precipitation_mm,
-            "cloud_cover_pct": r.cloud_cover_pct,
-            "wind_speed_10m": r.wind_speed_10m,
-            "shortwave_radiation": r.shortwave_radiation,
-        } for r in weather_records])
-        df = df.set_index("timestamp")
-        if not df.empty:
-            return df
+    df = pd.DataFrame(
+        [[getattr(r, c) for c in WEATHER_COLUMNS] for r in records],
+        columns=WEATHER_COLUMNS, index=pd.DatetimeIndex([r.timestamp for r in records]),
+        dtype=float,
+    )
+    hours = pd.date_range(start, datetime.combine(end, datetime.max.time()), freq="h")
 
     days_ahead = (end - date.today()).days + 1
-    if 0 < days_ahead <= 16:
+    if not hours.isin(df.index).all() and 0 < days_ahead <= 16:
         try:
-            scraper = OpenMeteoScraper()
-            fdf = scraper.scrape_forecast(days=min(days_ahead, 16))
+            fdf = OpenMeteoScraper().scrape_forecast(days=days_ahead)
             if not fdf.empty:
-                fdf = fdf.set_index("timestamp")
-                mask = (fdf.index.date >= start) & (fdf.index.date <= end)
-                sliced = fdf[mask]
-                if not sliced.empty:
-                    logger.info(f"Weather: got {len(sliced)} rows from Open-Meteo forecast")
-                    return sliced
+                fdf = fdf.set_index("timestamp")[WEATHER_COLUMNS].astype(float)
+                df = df.combine_first(fdf[fdf.index.isin(hours)])
+                logger.info("Weather: filled missing hours from the Open-Meteo forecast")
         except Exception as e:
             logger.warning(f"Open-Meteo forecast failed: {e}")
 
-    logger.info(f"Weather: falling back to climatology for {start} → {end}")
-    return _build_climatology(session, start, end)
+    if not hours.isin(df.index).all():
+        logger.info(f"Weather: filling missing hours from climatology for {start} → {end}")
+        climatology = _build_climatology(session, start, end)
+        if not climatology.empty:
+            df = df.combine_first(climatology)
+    return df
 
 
 def _build_climatology(session: Session, start: date, end: date) -> pd.DataFrame:

@@ -112,29 +112,12 @@ def scrape_state_psp_latest():
 
 
 def scrape_weather_latest():
-    """Backfill weather data up to yesterday (archive API has ~1 day delay)."""
+    """Replace past forecasts with actual weather, up to yesterday."""
     logger.info("Starting weather scrape job")
-    scraper = OpenMeteoScraper()
-
-    # Find latest weather timestamp
-    with get_session() as session:
-        latest = session.query(func.max(WeatherRecord.timestamp)).scalar()
-
-    if latest is None:
-        start = date.today() - timedelta(days=30)
-    else:
-        start = latest.date()
-
-    end = date.today() - timedelta(days=1)
-
-    if start >= end:
-        logger.info("Weather data is already up to date")
-        return
-
     try:
         with get_session() as session:
-            count = scraper.run(start, end, session)
-            logger.info(f"Weather scrape complete: {count} new rows")
+            count = OpenMeteoScraper().update_actuals(session)
+            logger.info(f"Weather scrape complete: {count} rows written")
     except Exception as e:
         logger.error(f"Weather scrape failed: {e}")
 
@@ -142,15 +125,10 @@ def scrape_weather_latest():
 def scrape_weather_forecast():
     """Fetch 7-day weather forecast for predictions."""
     logger.info("Starting weather forecast fetch")
-    scraper = OpenMeteoScraper()
-
     try:
-        df = scraper.scrape_forecast(days=7)
-        if not df.empty:
-            df = scraper.validate(df)
-            with get_session() as session:
-                count = scraper.upsert(df, session)
-                logger.info(f"Weather forecast: {count} new rows")
+        with get_session() as session:
+            count = OpenMeteoScraper().update_forecast(session, days=7)
+            logger.info(f"Weather forecast: {count} rows written")
     except Exception as e:
         logger.error(f"Weather forecast failed: {e}")
 

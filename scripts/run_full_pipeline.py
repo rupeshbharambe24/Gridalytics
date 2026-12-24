@@ -115,30 +115,14 @@ def scrape_demand(session) -> int:
 
 
 def scrape_weather(session) -> int:
-    latest = session.query(func.max(WeatherRecord.timestamp)).scalar()
-    if latest is None:
-        start = date.today() - timedelta(days=60)
-    else:
-        start = latest.date()
-    end = date.today() - timedelta(days=1)
-
     scraper = OpenMeteoScraper()
-    total = 0
-    if start <= end:
-        log.info(f"Scraping weather archive: {start} → {end}")
-        total += scraper.run(start, end, session)
-
-    # Forecast — always refresh
+    total = scraper.update_actuals(session)
     try:
-        log.info("Fetching 7-day weather forecast")
-        df = scraper.scrape_forecast(days=7)
-        if not df.empty:
-            df = scraper.validate(df)
-            total += scraper.upsert(df, session)
+        total += scraper.update_forecast(session, days=7)
     except Exception as e:
         log.warning(f"Forecast fetch failed (non-fatal): {e}")
 
-    log.info(f"Weather: +{total} new rows")
+    log.info(f"Weather: {total} rows written")
     return total
 
 

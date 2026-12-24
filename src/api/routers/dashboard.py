@@ -12,6 +12,7 @@ from sqlalchemy import func
 from src.data.db.session import get_db
 from src.data.db.models import DemandRecord, WeatherRecord, PredictionLog, PredictionLogHourly, WeatherForecastLog
 from src.data.loaders import load_demand, load_weather
+from src.data.scrapers.open_meteo import IST_OFFSET
 from src.api.schemas import (
     LiveDashboardResponse, SummaryStatsResponse,
     HeatmapResponse, AnomalyResponse, AnomalyItem,
@@ -29,7 +30,13 @@ def get_live_dashboard(db: Session = Depends(get_db)):
     """Get latest demand reading, weather, and quick forecast."""
     # Latest demand
     latest = db.query(DemandRecord).order_by(DemandRecord.timestamp.desc()).first()
-    latest_weather = db.query(WeatherRecord).order_by(WeatherRecord.timestamp.desc()).first()
+    # The table also holds the coming week's forecast, so stop at the current hour (IST).
+    latest_weather = (
+        db.query(WeatherRecord)
+        .filter(WeatherRecord.timestamp <= datetime.utcnow() + IST_OFFSET)
+        .order_by(WeatherRecord.timestamp.desc())
+        .first()
+    )
 
     # Today's stats
     today = date.today()
