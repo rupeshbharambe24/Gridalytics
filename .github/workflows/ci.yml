@@ -19,7 +19,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install pandas numpy sqlalchemy pydantic pydantic-settings python-dotenv \
-            requests beautifulsoup4 httpx lightgbm xgboost scikit-learn \
+            requests beautifulsoup4 lxml httpx lightgbm xgboost scikit-learn \
             fastapi uvicorn python-jose "passlib[bcrypt]" bcrypt holidays apscheduler \
             mlflow optuna pytest
 
