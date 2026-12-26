@@ -7,6 +7,8 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from src.features.holiday_effects import HOURS, past_effects
+
 from .base import BaseForecaster
 
 DEFAULT_PARAMS = {
@@ -24,6 +26,8 @@ DEFAULT_PARAMS = {
 
 # The interval is widened separately for each of these lead times (hours).
 BANDS = (24, 48, 120)
+# Likewise the interval of the day's peak, for these lead times (days).
+PEAK_BANDS = (1, 2, 4)
 
 
 class DayAheadForecaster(BaseForecaster):
@@ -36,6 +40,7 @@ class DayAheadForecaster(BaseForecaster):
     """
 
     FILES = {"point": "model.txt", "lower": "model_lower.txt", "upper": "model_upper.txt"}
+    EFFECTS_FILE = "holiday_effects.csv"
     OBJECTIVES = {
         "point": {"objective": "regression_l1"},
         "lower": {"objective": "quantile", "alpha": 0.05},
@@ -49,7 +54,11 @@ class DayAheadForecaster(BaseForecaster):
         self.boosters: dict[str, lgb.Booster] = {}
         self.feature_names: list[str] = []
         self.band_offsets = [0.0] * (len(BANDS) + 1)
+        self.peak_factor = 1.0    # highest 5-minute reading / highest hourly mean
+        self.peak_widths = [0.0] * (len(PEAK_BANDS) + 1)
         self.metrics: dict = {}
+        # What past holidays did to demand; build_features() needs it to forecast.
+        self.holiday_effects = past_effects(pd.Series(dtype=float), pd.DataFrame())
 
     def fit(self, X_train, y_train, X_val=None, y_val=None, sample_weight=None) -> dict:
         self.feature_names = list(X_train.columns)
@@ -103,6 +112,12 @@ class DayAheadForecaster(BaseForecaster):
         upper = np.maximum(self._mw("upper", X, widen), point)
         return point, lower, upper
 
+    def predict_peak(self, hourly: np.ndarray, lead_days: int) -> tuple[float, float, float]:
+        """The day's peak and its 90% interval, from that day's hourly forecast."""
+        peak = float(np.max(hourly)) * self.peak_factor
+        width = self.peak_widths[np.searchsorted(PEAK_BANDS, lead_days)]
+        return peak, peak * np.exp(-width), peak * np.exp(width)
+
     def save(self, path: str | Path) -> None:
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
@@ -111,8 +126,9 @@ class DayAheadForecaster(BaseForecaster):
         meta = {
             "name": self.name, "resolution": self.resolution, "feature_names": self.feature_names,
             "params": self.params, "rounds": self.rounds, "band_offsets": self.band_offsets,
-            "metrics": self.metrics,
+            "peak_factor": self.peak_factor, "peak_widths": self.peak_widths, "metrics": self.metrics,
         }
+        self.holiday_effects.round(5).to_csv(path / self.EFFECTS_FILE, index=False, lineterminator="\n")
         (path / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     @classmethod
@@ -122,8 +138,11 @@ class DayAheadForecaster(BaseForecaster):
         model = cls(meta["resolution"], meta["params"], meta["rounds"])
         model.feature_names = meta["feature_names"]
         model.band_offsets = meta["band_offsets"]
+        model.peak_factor, model.peak_widths = meta["peak_factor"], meta["peak_widths"]
         model.metrics = meta["metrics"]
         model.boosters = {p: lgb.Booster(model_file=str(path / f)) for p, f in cls.FILES.items()}
+        effects = pd.read_csv(path / cls.EFFECTS_FILE, parse_dates=["date"])
+        model.holiday_effects = effects.rename(columns={str(h): h for h in HOURS})
         model.is_fitted = True
         return model
 

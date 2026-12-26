@@ -39,6 +39,26 @@ def temps(session):
     return {r.timestamp: r.temperature_2m for r in session.query(WeatherRecord)}
 
 
+def test_weather_beyond_the_forecast_is_the_usual_for_that_hour_in_one_query(session):
+    """One query per hour made a forecast three months out take minutes."""
+    from sqlalchemy import event
+
+    from src.forecasting.future import _get_weather_for_range
+
+    for year, temp in ((2024, 10.0), (2025, 14.0)):
+        store(session, datetime(year, 7, 5, 6), temp, datetime(2026, 1, 1))
+        store(session, datetime(year, 7, 5, 15), temp + 20, datetime(2026, 1, 1))
+    queries = []
+    event.listen(session.get_bind(), "before_cursor_execute", lambda *a: queries.append(a[2]))
+    start = date(date.today().year + 1, 7, 1)
+    weather = _get_weather_for_range(session, start, start + timedelta(days=40))
+    assert len(weather) == 41 * 24
+    assert weather.temperature_2m[datetime(start.year, 7, 20, 6)] == 12.0
+    assert weather.temperature_2m[datetime(start.year, 7, 20, 15)] == 32.0
+    assert weather.temperature_2m[datetime(start.year, 7, 20, 7)] == 25.0    # never seen: a default
+    assert len(queries) == 2
+
+
 class FakeOpenMeteo:
     """Stands in for the HTTP call and records the dates asked for."""
 

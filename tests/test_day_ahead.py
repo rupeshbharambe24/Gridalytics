@@ -121,10 +121,13 @@ class TestModel:
         assert copy_error > 0.03
         assert model_error < copy_error / 3
 
-    def test_save_and_load_give_the_same_forecast(self, model, tmp_path):
+    def test_save_and_load_give_the_same_forecast(self, model, tmp_path, monkeypatch):
         X, _ = self._day()
+        monkeypatch.setattr(model, "peak_factor", 1.013)
+        monkeypatch.setattr(model, "peak_widths", [0.05, 0.08, 0.10, 0.20])
         model.save(tmp_path / "m")
         loaded = DayAheadForecaster.load(tmp_path / "m")
+        assert (loaded.peak_factor, loaded.peak_widths) == (model.peak_factor, model.peak_widths)
         for a, b in zip(model.predict_interval(X), loaded.predict_interval(X)):
             np.testing.assert_allclose(a, b)
         assert loaded.feature_names == model.feature_names
@@ -212,6 +215,21 @@ class TestForecast:
         hot = forecast_future("hourly", TOMORROW, model, session, overrides={"temperature": 38.0})
         assert np.mean(hot["predicted_mw"]) > np.mean(base["predicted_mw"]) * 1.02
 
+    def test_festival_what_if_reaches_the_model(self, session, model, monkeypatch):
+        from src.forecasting import day_ahead
+
+        asked = []
+
+        def spy(*args, **kw):
+            asked.append(kw["is_holiday"])
+            return build_features(*args, **{**kw, "is_holiday": None})
+
+        monkeypatch.setattr(day_ahead, "build_features", spy)
+        for overrides in ({"festival": "Holi", "is_holiday": True}, {"festival": None, "is_holiday": True},
+                          {"is_holiday": False}, {}):
+            day_ahead.forecast_days(model, session, [TOMORROW], overrides)
+        assert asked == ["Holi", True, False, None]
+
     def test_no_history_is_an_error(self, session, model):
         from src.forecasting.future import forecast_future
 
@@ -240,10 +258,65 @@ class TestApi:
         assert whole.predicted_mw == single
 
 
+class TestOtherResolutions:
+    """5-minute and daily forecasts are read off the hourly one."""
+
+    def test_daily_is_the_days_peak(self, session, model, monkeypatch):
+        from src.forecasting.future import forecast_future
+
+        monkeypatch.setattr(model, "peak_factor", 1.02)
+        hourly = forecast_future("hourly", TOMORROW, model, session)
+        daily = forecast_future("daily", TOMORROW, model, session)
+        assert daily["timestamps"] == ["2026-07-31 00:00:00"]
+        assert daily["predicted_mw"] == [pytest.approx(max(hourly["predicted_mw"]) * 1.02, abs=0.1)]
+
+    def test_daily_interval_widens_with_lead_time(self, session, model, monkeypatch):
+        from src.forecasting.future import forecast_future
+
+        monkeypatch.setattr(model, "peak_widths", [0.05, 0.08, 0.10, 0.20])
+
+        def width(days_ahead):
+            out = forecast_future("daily", date(2026, 7, 30) + timedelta(days=days_ahead), model, session)
+            return np.log(out["upper_bound_mw"][0] / out["predicted_mw"][0])
+
+        assert [width(n) for n in (1, 2, 3, 4, 7)] == pytest.approx([0.05, 0.08, 0.10, 0.10, 0.20], abs=1e-3)
+
+    def test_five_minute_follows_the_hourly_curve(self, session, model):
+        from src.forecasting.future import forecast_future
+
+        hourly = np.array(forecast_future("hourly", TOMORROW, model, session)["predicted_mw"])
+        out = forecast_future("5min", TOMORROW, model, session)
+        points = np.array(out["predicted_mw"])
+        assert len(points) == 288 and out["timestamps"][1] == "2026-07-31 00:05:00"
+        assert points.reshape(24, 12).mean(axis=1) == pytest.approx(hourly, rel=0.01)
+        assert np.abs(np.diff(points)).max() < np.abs(np.diff(hourly)).max() / 4   # no steps
+        assert all(lo <= p <= hi for lo, p, hi in zip(out["lower_bound_mw"], points, out["upper_bound_mw"]))
+
+    def test_what_if_reaches_the_daily_forecast(self, session, model):
+        from src.forecasting.future import forecast_future
+
+        base = forecast_future("daily", TOMORROW, model, session)
+        hot = forecast_future("daily", TOMORROW, model, session, overrides={"temperature": 38.0})
+        assert hot["predicted_mw"][0] > base["predicted_mw"][0] * 1.02
+
+    @pytest.mark.parametrize("resolution, per_day", [("daily", 1), ("5min", 288)])
+    def test_api_range_matches_single_days(self, session, registry, resolution, per_day):
+        from src.api.routers.forecast import _build_forecast, get_forecast_range
+
+        whole = get_forecast_range(resolution, "2026-07-29", "2026-08-01", None, session)
+        single = [v for d in pd.date_range("2026-07-29", "2026-08-01")
+                  for v in _build_forecast(resolution, str(d.date()), None, session).predicted_mw]
+        assert whole.resolution == resolution and len(whole.predicted_mw) == 4 * per_day
+        assert whole.predicted_mw == single
+
+
 class TestRegistry:
-    def test_hourly_prefers_day_ahead(self, registry, monkeypatch):
-        monkeypatch.setitem(registry._models, "hourly_lightgbm", object())
-        assert registry.get_model("hourly").name == "day_ahead"
+    @pytest.mark.parametrize("resolution", ["5min", "hourly", "daily"])
+    def test_every_resolution_prefers_day_ahead(self, registry, monkeypatch, resolution):
+        monkeypatch.setitem(registry._models, f"{resolution}_lightgbm", object())
+        assert registry.get_model(resolution).name == "day_ahead"
+        assert registry.get_model(resolution, "day_ahead").name == "day_ahead"
+        assert registry.get_model(resolution, "lightgbm") is registry._models[f"{resolution}_lightgbm"]
 
     def test_not_mixed_into_the_one_step_ensemble(self, model, tmp_path, monkeypatch, sample_features_df):
         from src.api import model_registry
@@ -338,6 +411,38 @@ class TestTraining:
         # the first period has no earlier errors to set its interval from
         assert res[res.index < "2026-07-20"].inside.isna().all()
         assert res[res.index >= "2026-07-20"].inside.notna().all()
+
+    def test_peaks_and_five_minute_values_are_scored(self):
+        from scripts.train_day_ahead import score_peaks, score_readings
+
+        hours = pd.date_range("2026-07-10", periods=24 * 20, freq="h")
+        readings = pd.Series(3000.0, index=pd.date_range("2026-07-09", periods=288 * 21, freq="5min"))
+        readings[readings.index.hour == 15] = 5000.0
+        readings["2026-07-09 15:00":"2026-07-09 15:55"] = 4000.0   # copying it: 20% low on the first day
+        results = pd.DataFrame({"fold": ["a"] * 240 + ["b"] * 240, "lead_days": 1, "predicted": 3000.0}, index=hours)
+        results.loc[hours.hour == 15, "predicted"] = 5500.0
+        peaks = readings.resample("1D").max()
+
+        score, widths = score_peaks(results, peaks, factor=1.0)
+        assert score["1"]["mape"] == 10.0 and score["1"]["mape_copy_latest_day"] == 1.0
+        assert score["1"]["days"] == 20 and score["1"]["days_better_than_copy_latest_day"] == 1
+        assert score["1"]["interval_90_coverage_pct"] == 100.0
+        assert widths == pytest.approx([np.log(1.1)] * 4)
+
+        score = score_readings(results, readings)
+        assert score["1"]["days"] == 20 and 0 < score["1"]["mape"] < 3
+
+    def test_five_minute_peak_is_above_the_hourly_mean(self):
+        from scripts.train_day_ahead import daily_peaks, peak_factor
+
+        readings = pd.Series(3000.0, index=pd.date_range("2026-07-09", periods=288 * 3, freq="5min"))
+        readings["2026-07-09 15:30"] = 3300.0
+        readings["2026-07-10 15:30"] = 3300.0
+        readings = readings[:-100]   # the last day is unfinished
+        peaks = daily_peaks(readings)
+        assert peaks.tolist() == [3300.0, 3300.0]
+        hourly = readings.resample("1h").mean()
+        assert peak_factor(hourly, peaks) == pytest.approx(3300 / 3025)
 
     def test_worse_than_copying_is_not_saved(self, tmp_path):
         from scripts.train_day_ahead import save_if_better

@@ -182,9 +182,10 @@ export default function ForecastPage() {
   const trough = result ? Math.min(...result.predicted_mw) : null;
   const avg = result ? result.predicted_mw.reduce((a: number, b: number) => a + b, 0) / result.predicted_mw.length : null;
   // Energy calculation: MW * hours per interval
-  // Hourly: each point = 1 hour, so sum of MW = MWh. Daily: each point = 24 hours. 5min: each point = 5/60 hours.
-  const hoursPerPoint = result?.resolution === "daily" ? 24 : result?.resolution === "5min" ? 5 / 60 : 1;
-  const totalMWh = result ? result.predicted_mw.reduce((a: number, b: number) => a + b, 0) * hoursPerPoint : null;
+  // Hourly: each point = 1 hour, so sum of MW = MWh. 5min: each point = 5/60 hours.
+  // Daily points are peaks, which say nothing about energy.
+  const hoursPerPoint = result?.resolution === "5min" ? 5 / 60 : 1;
+  const totalMWh = result && result.resolution !== "daily" ? result.predicted_mw.reduce((a: number, b: number) => a + b, 0) * hoursPerPoint : null;
   const totalMU = totalMWh ? totalMWh / 1000 : null;
   const peakIdx = result ? result.predicted_mw.indexOf(Math.max(...result.predicted_mw)) : -1;
   const peakTime = result && peakIdx >= 0 ? result.timestamps[peakIdx] : null;
@@ -232,7 +233,7 @@ export default function ForecastPage() {
               {(["5min", "hourly", "daily"] as const).map((r) => (
                 <button
                   key={r}
-                  onClick={() => setResolution(r)}
+                  onClick={() => { setResolution(r); setSelectedModel("auto"); }}
                   className={`px-4 py-2 text-sm font-medium transition-colors ${
                     resolution === r ? "bg-brand text-brand-foreground" : "bg-card text-muted-foreground hover:text-foreground"
                   }`}
@@ -251,13 +252,15 @@ export default function ForecastPage() {
               onChange={(e) => setSelectedModel(e.target.value)}
               className="h-10 px-3 rounded-lg border border-border bg-background text-sm text-foreground"
             >
-              <option value="auto">Auto (Best)</option>
-              {availableModels && Object.entries(availableModels).map(([key, name]) => (
-                <option key={key} value={key.split("_").pop()}>
-                  {key} ({name})
-                </option>
-              ))}
-              <option value="ensemble">Ensemble</option>
+              <option value="auto">Day-ahead (best)</option>
+              {/* keys are "<resolution>_<model>", and the model's name may contain "_" */}
+              {availableModels && Object.keys(availableModels)
+                .filter((key) => key.startsWith(`${resolution}_`) && !key.endsWith("_day_ahead"))
+                .map((key) => (
+                  <option key={key} value={key.slice(resolution.length + 1)}>
+                    {key.slice(resolution.length + 1)}
+                  </option>
+                ))}
             </select>
           </div>
 

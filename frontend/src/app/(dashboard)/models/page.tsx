@@ -13,21 +13,30 @@ import { PageHeader } from "@/components/layout/page-header";
 // are daily walk-forward evals of the CURRENT full-feature versions — see
 // docs/classical_models.md. They add modelling diversity, not accuracy.
 const CV_METRICS: Record<string, { mape: string; rmse: string; r2: string; folds: number; type: string }> = {
-  "5min_lightgbm": { mape: "—", rmse: "—", r2: "—", folds: 10, type: "Gradient Boosting (re-measuring, leak-free)" },
+  "5min_lightgbm": { mape: "—", rmse: "—", r2: "—", folds: 10, type: "Gradient Boosting (5 minutes ahead)" },
   // Whole days forecast from the evening before — see docs/day_ahead_model.md.
-  // The other hourly models are scored one hour ahead, so their numbers are lower.
-  "hourly_day_ahead": { mape: "3.33%", rmse: "225.8 MW", r2: "0.9746", folds: 4, type: "Gradient Boosting (day ahead)" },
+  // The other models are scored one step ahead (an hour or a day), so the hourly
+  // ones have lower numbers; none of them is served.
+  "hourly_day_ahead": { mape: "3.22%", rmse: "219.6 MW", r2: "0.9760", folds: 4, type: "Gradient Boosting (day ahead; also gives 5-minute and daily)" },
   "hourly_xgboost": { mape: "1.32%", rmse: "97.9 MW", r2: "0.9775", folds: 12, type: "Gradient Boosting (one hour ahead)" },
   "hourly_lightgbm": { mape: "1.31%", rmse: "95.8 MW", r2: "0.9782", folds: 12, type: "Gradient Boosting (one hour ahead)" },
-  "daily_lightgbm": { mape: "3.92%", rmse: "271.6 MW", r2: "0.6873", folds: 12, type: "Gradient Boosting" },
+  "daily_lightgbm": { mape: "3.92%", rmse: "271.6 MW", r2: "0.6873", folds: 12, type: "Gradient Boosting (one day ahead)" },
   "daily_neuralprophet": { mape: "6.60%", rmse: "391.9 MW", r2: "0.6075", folds: 0, type: "Neural + Decomposition" },
   "hourly_lstm": { mape: "3.76%", rmse: "258.4 MW", r2: "0.9047", folds: 0, type: "Deep Learning (PyTorch)" },
   "daily_sarimax": { mape: "5.32%", rmse: "323.1 MW", r2: "0.7332", folds: 0, type: "Classical (SARIMAX + 66 exog)" },
   "daily_arima": { mape: "5.41%", rmse: "336.7 MW", r2: "0.7103", folds: 0, type: "Classical (ARIMA + 66 exog)" },
 };
 
-// Champion models by resolution
-const CHAMPIONS = new Set(["5min_lightgbm", "hourly_day_ahead", "daily_lightgbm"]);
+// From models/hourly/day_ahead/meta.json; see docs/day_ahead_model.md.
+const DAY_AHEAD = [
+  { lead: "Tomorrow", hourly: ["3.22%", "5.67%"], peak: ["2.95%", "4.82%"], five: ["3.33%", "5.67%"], held: "89.2%" },
+  { lead: "2 days ahead", hourly: ["4.15%", "7.67%"], peak: ["4.01%", "6.83%"], five: ["4.27%", "7.72%"], held: "88.8%" },
+  { lead: "4 days ahead", hourly: ["5.55%", "10.08%"], peak: ["5.20%", "9.02%"], five: ["5.68%", "10.19%"], held: "88.5%" },
+  { lead: "7 days ahead", hourly: ["6.81%", "10.98%"], peak: ["6.52%", "10.78%"], five: ["6.93%", "11.25%"], held: "86.7%" },
+];
+
+// The one model behind every Delhi forecast on this site
+const CHAMPIONS = new Set(["hourly_day_ahead"]);
 
 export default function ModelsPage() {
   const { data: perf, loading: perfLoading } = useFetch(getModelPerformance);
@@ -175,7 +184,7 @@ export default function ModelsPage() {
         </div>
       )}
 
-      {/* Comparison with Old EDFS */}
+      {/* Served forecasts against copying */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -183,41 +192,33 @@ export default function ModelsPage() {
         className="rounded-xl border border-border bg-card overflow-hidden"
       >
         <div className="p-5 border-b border-border">
-          <h3 className="font-semibold">Comparison vs Old EDFS</h3>
-          <p className="text-xs text-muted-foreground mt-0.5">Previous project used a single SARIMAX model with data leakage</p>
+          <h3 className="font-semibold">Delhi forecasts against copying the latest day</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Average error (MAPE), model first, copying second. Forecasts made at 11 pm, 4 January to 25 December 2026.
+          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs text-muted-foreground border-b border-border">
-                <th className="text-left p-4 font-medium">Metric</th>
-                <th className="text-center p-4 font-medium">Old SARIMAX</th>
-                <th className="text-center p-4 font-medium">New 5-Min</th>
-                <th className="text-center p-4 font-medium">New Hourly</th>
-                <th className="text-center p-4 font-medium">New Daily</th>
-                <th className="text-center p-4 font-medium">Improvement</th>
+                <th className="text-left p-4 font-medium">Forecast for</th>
+                <th className="text-center p-4 font-medium">Hourly</th>
+                <th className="text-center p-4 font-medium">Day&apos;s peak</th>
+                <th className="text-center p-4 font-medium">5-minute</th>
+                <th className="text-center p-4 font-medium">90% range held</th>
               </tr>
             </thead>
             <tbody>
-              {[
-                { metric: "MAPE", old: "24.77%", new5: "0.18%", newH: "0.52%", newD: "2.65%", imp: "137x better" },
-                { metric: "R2", old: "-0.04", new5: "0.9997", newH: "0.9987", newD: "0.8997", imp: "Negative to 99.97%" },
-                { metric: "RMSE", old: "1,373 MW", new5: "8.6 MW", newH: "25.3 MW", newD: "96.6 MW", imp: "159x smaller" },
-                { metric: "Model Size", old: "~400 MB", new5: "8.1 MB", newH: "24.5 MB", newD: "3.0 MB", imp: "49x smaller" },
-                { metric: "Features", old: "4", new5: "90", newH: "93", newD: "99", imp: "+86-95 features" },
-                { metric: "Validation", old: "None (leak)", new5: "10-fold CV", newH: "12-fold CV", newD: "12-fold CV", imp: "Proper methodology" },
-              ].map((row) => (
-                <tr key={row.metric} className="border-b border-border/50 hover:bg-accent/20 transition-colors">
-                  <td className="p-4 font-medium">{row.metric}</td>
-                  <td className="p-4 text-center font-mono text-rose-400">{row.old}</td>
-                  <td className="p-4 text-center font-mono text-brand font-bold">{row.new5}</td>
-                  <td className="p-4 text-center font-mono text-emerald-400">{row.newH}</td>
-                  <td className="p-4 text-center font-mono text-emerald-400">{row.newD}</td>
-                  <td className="p-4 text-center">
-                    <Badge variant="outline" className="text-xs bg-emerald-500/10 text-emerald-400 border-emerald-500/20">
-                      {row.imp}
-                    </Badge>
-                  </td>
+              {DAY_AHEAD.map((row) => (
+                <tr key={row.lead} className="border-b border-border/50 hover:bg-accent/20 transition-colors">
+                  <td className="p-4 font-medium">{row.lead}</td>
+                  {[row.hourly, row.peak, row.five].map(([model, copy], i) => (
+                    <td key={i} className="p-4 text-center font-mono">
+                      <span className="text-emerald-400 font-bold">{model}</span>
+                      <span className="text-muted-foreground"> / {copy}</span>
+                    </td>
+                  ))}
+                  <td className="p-4 text-center font-mono text-muted-foreground">{row.held}</td>
                 </tr>
               ))}
             </tbody>

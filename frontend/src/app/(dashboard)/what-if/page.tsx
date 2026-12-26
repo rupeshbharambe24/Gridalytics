@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FlaskConical, Loader2, Thermometer, Droplets, Calendar,
-  Cloud, AlertTriangle, PartyPopper, Info, Save, X, TrendingUp, TrendingDown,
+  PartyPopper, Info, Save, X, TrendingUp, TrendingDown,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { DemandChart } from "@/components/charts/demand-chart";
@@ -12,13 +12,14 @@ import { PageHeader } from "@/components/layout/page-header";
 import { getForecast, getWhatIf } from "@/lib/api";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell, ReferenceLine } from "recharts";
 
+// Names as in the holiday calendar: the server looks up each one's past effect.
+const FESTIVALS = ["Holi", "Diwali", "Govardhan Puja", "Dussehra", "Republic Day", "Independence Day", "Id-ul-Fitr", "Bakrid"];
+
 export default function WhatIfPage() {
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
   const [resolution, setResolution] = useState<"5min" | "hourly" | "daily">("hourly");
   const [temp, setTemp] = useState(35);
   const [humidity, setHumidity] = useState(50);
-  const [aqi, setAqi] = useState(100);
-  const [cloudCover, setCloudCover] = useState(50);
   const [isHoliday, setIsHoliday] = useState(false);
   const [festival, setFestival] = useState("none");
   const [loading, setLoading] = useState(false);
@@ -38,7 +39,7 @@ export default function WhatIfPage() {
     if (!scenario) return;
     const entry = {
       id: Date.now(),
-      date, resolution, temp, humidity, aqi, cloudCover, isHoliday, festival,
+      date, resolution, temp, humidity, isHoliday, festival,
       avgMW: Math.round(scenAvg),
       peakMW: Math.round(scenPeak),
       diffPct: Number(diffPct.toFixed(1)),
@@ -57,8 +58,8 @@ export default function WhatIfPage() {
 
   const loadScenario = (s: any) => {
     setDate(s.date); setResolution(s.resolution); setTemp(s.temp);
-    setHumidity(s.humidity); setAqi(s.aqi); setCloudCover(s.cloudCover);
-    setIsHoliday(s.isHoliday); setFestival(s.festival);
+    setHumidity(s.humidity);
+    setIsHoliday(s.isHoliday); setFestival(FESTIVALS.includes(s.festival) ? s.festival : "none");
   };
 
   const runScenario = async () => {
@@ -67,8 +68,9 @@ export default function WhatIfPage() {
       const overrides: Record<string, any> = {
         temperature: temp,
         humidity,
-        is_holiday: isHoliday || festival !== "none",
-        aqi,
+        // left out when off, so a real holiday stays one
+        ...(isHoliday && { is_holiday: true }),
+        ...(festival !== "none" && { festival }),
       };
       const [base, whatif] = await Promise.all([
         getForecast(resolution, date),
@@ -114,7 +116,7 @@ export default function WhatIfPage() {
       <PageHeader
         eyebrow="Scenario lab"
         title="What-If Scenarios"
-        subtitle="Override weather, pollution, and events to see how Delhi's demand responds — counterfactually, against the model's own baseline."
+        subtitle="Override weather and holidays to see how Delhi's demand responds — counterfactually, against the model's own baseline."
         icon={FlaskConical}
       />
 
@@ -131,7 +133,8 @@ export default function WhatIfPage() {
               overrides. The difference is the estimated MW impact.
             </p>
             <p className="text-xs">
-              Try: a 45&#176;C heatwave, an AQI 400 pollution event, a Diwali holiday, or monsoon (high humidity + cloud cover).
+              Try a 45&#176;C heatwave, a humid monsoon day, or Holi. Temperature is the day&apos;s high; festivals use
+              what they did to Delhi&apos;s demand in earlier years.
             </p>
           </div>
         </div>
@@ -167,7 +170,7 @@ export default function WhatIfPage() {
           {/* Temperature */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><Thermometer className="w-3.5 h-3.5" /> Temperature</span>
+              <span className="flex items-center gap-1.5"><Thermometer className="w-3.5 h-3.5" /> High temperature</span>
               <span className="font-mono text-foreground tabular-nums">{temp}&#176;C</span>
             </label>
             <input type="range" min={5} max={50} value={temp} onChange={(e) => setTemp(+e.target.value)}
@@ -185,27 +188,6 @@ export default function WhatIfPage() {
               className={`${sliderCls} accent-sky-500`} />
           </div>
 
-          {/* AQI */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5" /> Air Quality (AQI)</span>
-              <span className={`font-mono tabular-nums ${aqi > 300 ? "text-rose-400" : aqi > 200 ? "text-amber-400" : "text-foreground"}`}>{aqi}</span>
-            </label>
-            <input type="range" min={0} max={500} value={aqi} onChange={(e) => setAqi(+e.target.value)}
-              className={`${sliderCls} accent-rose-500`} />
-            <div className="flex justify-between text-[10px] text-muted-foreground"><span>Good</span><span>Unhealthy</span><span>Hazardous</span></div>
-          </div>
-
-          {/* Cloud Cover */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><Cloud className="w-3.5 h-3.5" /> Cloud Cover</span>
-              <span className="font-mono text-foreground tabular-nums">{cloudCover}%</span>
-            </label>
-            <input type="range" min={0} max={100} value={cloudCover} onChange={(e) => setCloudCover(+e.target.value)}
-              className={`${sliderCls} accent-slate-400`} />
-          </div>
-
           {/* Holiday */}
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">Public Holiday</label>
@@ -221,15 +203,11 @@ export default function WhatIfPage() {
 
           {/* Festival */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5"><PartyPopper className="w-3.5 h-3.5 text-brand" /> Festival / Event</label>
+            <label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5"><PartyPopper className="w-3.5 h-3.5 text-brand" /> Festival</label>
             <select value={festival} onChange={(e) => setFestival(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm">
               <option value="none">None</option>
-              <option value="diwali">Diwali (massive lighting)</option>
-              <option value="holi">Holi</option>
-              <option value="eid">Eid</option>
-              <option value="ipl">IPL Match (evening TV)</option>
-              <option value="election">Election Day</option>
+              {FESTIVALS.map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
           </div>
 
@@ -297,7 +275,7 @@ export default function WhatIfPage() {
                 <FlaskConical className="w-12 h-12 text-brand/25 mx-auto mb-3" />
                 <p className="text-sm text-foreground font-medium">Adjust parameters and run a scenario</p>
                 <p className="text-xs text-muted-foreground mt-2">
-                  Try a 45&#176;C heatwave, AQI 400 pollution, a Diwali holiday, or monsoon conditions.
+                  Try a 45&#176;C heatwave, a humid monsoon day, or Holi.
                 </p>
               </div>
             </div>
@@ -323,7 +301,7 @@ export default function WhatIfPage() {
               <ResponsiveContainer width="100%" height={Math.max(120, savedScenarios.length * 32)}>
                 <BarChart
                   layout="vertical"
-                  data={[...savedScenarios].reverse().map((s) => ({ name: `${s.date} · ${s.temp}°C · AQI ${s.aqi}`, diff: s.diffPct }))}
+                  data={[...savedScenarios].reverse().map((s) => ({ name: `${s.date} · ${s.temp}°C${s.festival !== "none" ? ` · ${s.festival}` : ""}`, diff: s.diffPct }))}
                   margin={{ left: 8, right: 20, top: 4, bottom: 4 }}
                 >
                   <XAxis type="number" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} unit="%" tickLine={false} axisLine={false} />
@@ -357,7 +335,7 @@ export default function WhatIfPage() {
                     {s.diffPct > 0 ? "+" : ""}{s.diffPct}%
                   </span>
                 </div>
-                <p className="text-muted-foreground">{s.temp}&#176;C · {s.humidity}% RH · AQI {s.aqi}</p>
+                <p className="text-muted-foreground">{s.temp}&#176;C · {s.humidity}% RH</p>
                 <p className="text-muted-foreground">Peak {s.peakMW} MW · Avg {s.avgMW} MW</p>
                 <button
                   onClick={() => loadScenario(s)}

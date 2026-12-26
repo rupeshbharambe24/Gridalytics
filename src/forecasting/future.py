@@ -37,7 +37,7 @@ from sqlalchemy import func
 from src.data.db.models import (
     DemandRecord, StateDemandRecord, StatePSPDaily, WeatherRecord, HolidayRecord,
 )
-from src.forecasting.day_ahead import forecast_days
+from src.forecasting.day_ahead import at_resolution, forecast_days
 from src.data.scrapers.open_meteo import COLUMNS as WEATHER_COLUMNS, OpenMeteoScraper
 from src.features.temporal import LAG_CONFIGS
 from src.features.rolling import WINDOW_CONFIGS
@@ -131,42 +131,31 @@ def _get_weather_for_range(session: Session, start: date, end: date) -> pd.DataF
     return df
 
 
+# Used for an hour of the year with no weather on record.
+DEFAULT_WEATHER = {
+    "temperature_2m": 25.0, "relative_humidity_2m": 50.0, "dew_point_2m": 15.0, "precipitation_mm": 0.0,
+    "cloud_cover_pct": 50.0, "wind_speed_10m": 10.0, "shortwave_radiation": 200.0,
+}
+
+
 def _build_climatology(session: Session, start: date, end: date) -> pd.DataFrame:
     """Hourly weather built from historical same-month/same-hour averages."""
-    rows = []
-    current = datetime.combine(start, datetime.min.time())
-    end_dt = datetime.combine(end, datetime.max.time())
-
-    while current <= end_dt:
-        month = current.month
-        hour = current.hour
-
-        avg = session.query(
-            func.avg(WeatherRecord.temperature_2m),
-            func.avg(WeatherRecord.relative_humidity_2m),
-            func.avg(WeatherRecord.dew_point_2m),
-            func.avg(WeatherRecord.precipitation_mm),
-            func.avg(WeatherRecord.cloud_cover_pct),
-            func.avg(WeatherRecord.wind_speed_10m),
-            func.avg(WeatherRecord.shortwave_radiation),
-        ).filter(
-            func.extract("month", WeatherRecord.timestamp) == month,
-            func.extract("hour", WeatherRecord.timestamp) == hour,
-        ).first()
-
-        rows.append({
-            "timestamp": current,
-            "temperature_2m": float(avg[0]) if avg[0] else 25.0,
-            "relative_humidity_2m": float(avg[1]) if avg[1] else 50.0,
-            "dew_point_2m": float(avg[2]) if avg[2] else 15.0,
-            "precipitation_mm": float(avg[3]) if avg[3] else 0.0,
-            "cloud_cover_pct": float(avg[4]) if avg[4] else 50.0,
-            "wind_speed_10m": float(avg[5]) if avg[5] else 10.0,
-            "shortwave_radiation": float(avg[6]) if avg[6] else 200.0,
-        })
-        current += timedelta(hours=1)
-
-    return pd.DataFrame(rows).set_index("timestamp")
+    month = func.extract("month", WeatherRecord.timestamp)
+    hour = func.extract("hour", WeatherRecord.timestamp)
+    names = list(DEFAULT_WEATHER)
+    usual = {
+        (int(row[0]), int(row[1])): row[2:]
+        for row in session.query(month, hour, *(func.avg(getattr(WeatherRecord, n)) for n in names))
+        .group_by(month, hour)
+    }
+    hours = pd.date_range(start, datetime.combine(end, datetime.max.time()), freq="h")
+    unknown = (None,) * len(names)
+    rows = [
+        [default if v is None else float(v)
+         for v, default in zip(usual.get((t.month, t.hour), unknown), DEFAULT_WEATHER.values())]
+        for t in hours
+    ]
+    return pd.DataFrame(rows, index=hours, columns=names)
 
 
 def _step_delta(resolution: str) -> timedelta:
@@ -299,7 +288,8 @@ def forecast_future(
     logger.info(f"Future forecast: {resolution} for {target_date}")
 
     if getattr(model, "name", None) == "day_ahead":
-        return forecast_days(model, session, [target_date], overrides, as_of)[target_date]
+        day = forecast_days(model, session, [target_date], overrides, as_of)[target_date]
+        return at_resolution(day, resolution, model)
 
     if not hasattr(model, "feature_names") or not model.feature_names:
         raise ValueError("Model does not expose feature_names")

@@ -73,8 +73,8 @@ function HeroVisual() {
         <div className="grid grid-cols-3 divide-x divide-border border-t border-border">
           {[
             { k: "Forecast peak", v: "6,840 MW" },
-            { k: "Hourly MAPE", v: "1.31%" },
-            { k: "Coverage", v: "~92%" },
+            { k: "Hourly error", v: "3.22%" },
+            { k: "In 90% range", v: "89.2%" },
           ].map((s) => (
             <div key={s.k} className="px-3 py-3 text-center">
               <div className="text-sm font-semibold tabular-nums">{s.v}</div>
@@ -94,21 +94,21 @@ const METRICS = [
   { value: "24", label: "Production models", sub: "national + state grids" },
   { value: "36", label: "States & UTs mapped", sub: "SLDC + Grid-India fallback" },
   { value: "3", label: "Resolutions", sub: "5-min · hourly · daily" },
-  { value: "~92%", label: "Interval coverage", sub: "conformal-calibrated" },
+  { value: "89.2%", label: "Within the 90% range", sub: "Delhi, tomorrow, by the hour" },
 ];
 
-// Leak-free day-ahead accuracy for the Delhi reference grid (walk-forward CV),
-// champion model vs the persistence baseline. Lower MAPE is better.
+// Delhi forecasts of tomorrow made at 23:00, against copying the latest day.
+// From models/hourly/day_ahead/meta.json; see docs/day_ahead_model.md.
 const ACCURACY = [
-  { res: "Daily (peak)", model: "3.92%", base: "5.05%", champ: "LightGBM" },
-  { res: "Hourly", model: "3.33%", base: "5.67%", champ: "LightGBM" },
-  { res: "5-minute", model: "0.45%", base: "0.68%", champ: "XGBoost" },
+  { res: "Daily (peak)", model: "2.95%", base: "4.82%", how: "peak of the hourly forecast" },
+  { res: "Hourly", model: "3.22%", base: "5.67%", how: "LightGBM" },
+  { res: "5-minute", model: "3.33%", base: "5.67%", how: "curve through the hourly forecast" },
 ];
 
 const FEATURES = [
   {
     icon: TrendingUp, href: "/forecast", title: "Day-ahead forecasts",
-    body: "Recursive multi-horizon predictions with conformal prediction intervals you can actually trust — recalibrated to ~92% empirical coverage.",
+    body: "Whole days forecast in advance, each hour with a 90% range that held 89.2% of the time in a year-long test.",
   },
   {
     icon: Map, href: "/states", title: "All-India state fleet",
@@ -321,34 +321,34 @@ export default function LandingPage() {
           <div>
             <h2 className="text-3xl font-bold tracking-tight text-balance">Accuracy measured in the open</h2>
             <p className="mt-3 text-muted-foreground leading-relaxed">
-              Every number is from leak-free, walk-forward cross-validation — diff and
-              rolling features end strictly at t−1, so the model never sees the value
-              it is predicting. These are the Delhi reference grid's day-ahead results,
-              champion model versus a same-horizon persistence baseline.
+              These are Delhi&apos;s forecasts for tomorrow, tested on 321 days of 2026. Each was
+              made at 11 pm the evening before, by a model trained only on earlier data, with
+              the weather forecast available at the time. The comparison is the simplest
+              forecast there is: tomorrow will be like the latest full day.
             </p>
             <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground">
               <span className="flex items-center gap-1.5"><Clock className="w-4 h-4 text-brand" /> Day-ahead horizon</span>
-              <span className="flex items-center gap-1.5"><Cpu className="w-4 h-4 text-brand" /> LightGBM · XGBoost champions</span>
+              <span className="flex items-center gap-1.5"><Cpu className="w-4 h-4 text-brand" /> LightGBM</span>
             </div>
           </div>
           <div className="rounded-2xl border border-border bg-card shadow-card overflow-hidden">
             <div className="grid grid-cols-[1.4fr_1fr_1fr] text-xs font-medium text-muted-foreground px-5 py-3 border-b border-border bg-muted/30">
               <span>Resolution</span>
               <span className="text-right">Gridalytics</span>
-              <span className="text-right">Persistence</span>
+              <span className="text-right">Copying yesterday</span>
             </div>
             {ACCURACY.map((row) => (
               <div key={row.res} className="grid grid-cols-[1.4fr_1fr_1fr] items-baseline px-5 py-4 border-b border-border last:border-0">
                 <div>
                   <div className="font-medium text-sm">{row.res}</div>
-                  <div className="text-[11px] text-muted-foreground font-mono">{row.champ}</div>
+                  <div className="text-[11px] text-muted-foreground font-mono">{row.how}</div>
                 </div>
                 <div className="text-right font-semibold tabular-nums text-chart-good">{row.model}</div>
                 <div className="text-right tabular-nums text-muted-foreground">{row.base}</div>
               </div>
             ))}
             <p className="px-5 py-3 text-[11px] text-muted-foreground">
-              MAPE — lower is better. Prediction intervals recalibrated to ~92% empirical coverage.
+              Average error in percent (MAPE) — lower is better. The 90% range held 89.2% of the hours.
             </p>
           </div>
         </div>
