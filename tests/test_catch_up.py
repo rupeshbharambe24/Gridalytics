@@ -240,3 +240,13 @@ def test_unfinished_day_is_not_scored(session, model):
     store_delhi(session, TODAY, readings=120)
     tracker.daily_prediction_job(session, now=at_hour(23))
     assert session.query(PredictionLog).filter_by(target_date=TODAY).one().actual_peak_mw is None
+
+
+def test_writing_waits_for_a_long_read_to_finish():
+    """Training reads the whole demand history; polls in that time failed as "database is locked"."""
+    from sqlalchemy import text
+
+    from src.data.db.session import engine
+
+    with engine.connect() as connection:
+        assert connection.execute(text("pragma busy_timeout")).scalar() >= 60_000

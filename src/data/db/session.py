@@ -10,7 +10,9 @@ from .models import Base
 
 engine = create_engine(
     settings.DATABASE_URL,
-    connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {},
+    # SQLite cannot save while something else is reading. Wait up to a minute for
+    # that, because training reads for longer than the default 5 seconds.
+    connect_args={"check_same_thread": False, "timeout": 60} if "sqlite" in settings.DATABASE_URL else {},
     echo=False,
 )
 
