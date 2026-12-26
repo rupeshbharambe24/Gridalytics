@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from src.data.db.models import (
-    DemandRecord, StateDemandRecord, StatePSPDaily, WeatherRecord, HolidayRecord,
+    DemandRecord, WeatherRecord, HolidayRecord,
 )
 from src.forecasting.day_ahead import at_resolution, forecast_days
 from src.data.scrapers.open_meteo import COLUMNS as WEATHER_COLUMNS, OpenMeteoScraper
@@ -330,7 +330,7 @@ def forecast_future(
     # when the forecast ran (23:00 for the tracker) — so day-ahead forecasts
     # came out flat (~200 MW daily swing vs ~2,300 real). Leak-free backtest,
     # 14 days 2026-11-22..12-05 with as_of=D: hourly MAPE 24.1% -> 8.9%,
-    # peak error 29.9% -> 2.3%. The state engine already used "seasonal".
+    # peak error 29.9% -> 2.3%.
     #
     # The long lags (lag_24, lag_168, lag_720) still resolve to real
     # historical values via `_lookup_at`, so the model gets real
@@ -406,14 +406,9 @@ def _build_row(
     step: timedelta,
     overrides: dict | None,
     event_effect: float = 0.0,
-    target_col: str = "delhi_mw",
     lag_fallback: str = "last_real",
 ) -> dict:
     """Compute the model's expected feature vector for a single timestep.
-
-    ``target_col`` is the demand column the model was trained on — "delhi_mw"
-    for the Delhi pipeline, "demand_mw" for the state pipeline. It only renames
-    the lag/diff/rolling feature prefixes; every other feature is identical.
 
     All lag/rolling lookups run against `extended`, which is history at the
     same resolution the model was trained on, extended forward with any
@@ -424,7 +419,7 @@ def _build_row(
 
     # ── lag features ────────────────────────────────────────────────────
     for lag in lags:
-        col = f"{target_col}_lag_{lag}"
+        col = f"delhi_mw_lag_{lag}"
         if col not in expected_features:
             continue
         lag_ts = ts - step * lag
@@ -435,14 +430,14 @@ def _build_row(
 
     # ── diff features ───────────────────────────────────────────────────
     for col in expected_features:
-        if not col.startswith(f"{target_col}_diff_"):
+        if not col.startswith("delhi_mw_diff_"):
             continue
         try:
             lag_n = int(col.split("_")[-1])
         except ValueError:
             continue
-        lag_col = f"{target_col}_lag_{lag_n}"
-        current_est = row.get(f"{target_col}_lag_1", last_real)  # best guess for "current"
+        lag_col = f"delhi_mw_lag_{lag_n}"
+        current_est = row.get("delhi_mw_lag_1", last_real)  # best guess for "current"
         lag_val = row.get(lag_col, last_real)
         row[col] = current_est - lag_val
 
@@ -458,10 +453,10 @@ def _build_row(
         wmin = float(window.min())
         wmax = float(window.max())
         for feat, val in (
-            (f"{target_col}_rmean_{name}", wmean),
-            (f"{target_col}_rstd_{name}", wstd),
-            (f"{target_col}_rmin_{name}", wmin),
-            (f"{target_col}_rmax_{name}", wmax),
+            (f"delhi_mw_rmean_{name}", wmean),
+            (f"delhi_mw_rstd_{name}", wstd),
+            (f"delhi_mw_rmin_{name}", wmin),
+            (f"delhi_mw_rmax_{name}", wmax),
         ):
             if feat in expected_features:
                 row[feat] = val
@@ -633,232 +628,3 @@ def _build_row(
             row[f] = 0
 
     return row
-
-
-# ---------------------------------------------------------------------------
-# State forecasting — the Delhi engine generalized to any state's demand_mw.
-# Reuses _build_row/_lookup_at/_target_timestamps/_step_delta unchanged; only
-# the data source (state_demand), the target column, and the weather point differ.
-# ---------------------------------------------------------------------------
-
-# Load-centre coords per state (mirror of scripts/train_state.STATE_COORDS), used
-# to fetch forecast-time weather at the same point the model trained on.
-STATE_COORDS = {
-    "karnataka": (12.9716, 77.5946), "bihar": (25.5941, 85.1376),
-    "punjab": (30.9010, 75.8573), "uttar_pradesh": (26.8467, 80.9462),
-    "chhattisgarh": (21.2514, 81.6296), "himachal_pradesh": (31.1048, 77.1734),
-    "maharashtra": (19.0760, 72.8777), "gujarat": (23.0225, 72.5714),
-    "tamil_nadu": (13.0827, 80.2707), "west_bengal": (22.5726, 88.3639),
-    "rajasthan": (26.9124, 75.7873), "andhra_pradesh": (16.5062, 80.6480),
-    "madhya_pradesh": (23.2599, 77.4126), "telangana": (17.3850, 78.4867),
-    "all_india": (21.1458, 79.0882),
-}
-
-_STATE_HISTORY_ROWS = 80_000  # comfortably covers the longest lag (15min lag_672 = 7d)
-
-
-def _get_state_history_at_resolution(
-    session: Session, state_code: str, resolution: str, as_of: date | None = None
-) -> pd.Series:
-    """State demand (demand_mw) as a Series at the model's native resolution."""
-    q = (session.query(StateDemandRecord.timestamp, StateDemandRecord.demand_mw)
-         .filter(StateDemandRecord.state_code == state_code,
-                 StateDemandRecord.demand_mw.isnot(None)))
-    if as_of is not None:
-        q = q.filter(StateDemandRecord.timestamp < datetime.combine(as_of, datetime.min.time()))
-    rows = q.order_by(StateDemandRecord.timestamp.desc()).limit(_STATE_HISTORY_ROWS).all()
-    if not rows:
-        return pd.Series(dtype=float, name="demand_mw")
-    df = pd.DataFrame([(r.timestamp, r.demand_mw) for r in reversed(rows)],
-                      columns=["timestamp", "demand_mw"])
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-    s = df.set_index("timestamp").sort_index()["demand_mw"].dropna()
-    s = s[~s.index.duplicated(keep="last")]
-    freq = {"hourly": "1h", "daily": "1D", "15min": "15min", "5min": "5min"}.get(resolution, "1h")
-    agg = "max" if resolution == "daily" else "mean"   # daily target = peak, matching training
-    return s.resample(freq).agg(agg).dropna()
-
-
-def _get_state_psp_history(
-    session: Session, state_code: str, as_of: date | None = None
-) -> pd.Series:
-    """Daily peak-demand history (demand_mw) from state_psp_daily — for the PSP
-    daily models, which train on peak_demand_met_mw, not the sub-daily series."""
-    q = (session.query(StatePSPDaily.date, StatePSPDaily.peak_demand_met_mw)
-         .filter(StatePSPDaily.state_code == state_code,
-                 StatePSPDaily.peak_demand_met_mw.isnot(None)))
-    if as_of is not None:
-        q = q.filter(StatePSPDaily.date < as_of)
-    rows = q.order_by(StatePSPDaily.date.desc()).limit(3000).all()
-    if not rows:
-        return pd.Series(dtype=float, name="demand_mw")
-    df = pd.DataFrame([(r[0], r[1]) for r in reversed(rows)], columns=["timestamp", "demand_mw"])
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-    s = df.set_index("timestamp").sort_index()["demand_mw"].dropna()
-    s = s[~s.index.duplicated(keep="last")]
-    return s.resample("1D").max().dropna()
-
-
-def _get_state_weather_forecast(coords, start: date, end: date) -> pd.DataFrame:
-    """Open-Meteo weather at a state's load centre over [start, end], hourly.
-
-    Forecast API for future dates, archive API for past (backtest). Returns the
-    column shape _build_row expects; empty DataFrame on any failure (the forecast
-    then degrades gracefully to zero-weather rather than crashing).
-    """
-    if not coords:
-        return pd.DataFrame()
-    import requests
-    lat, lon = coords
-    _vars = ["temperature_2m", "relative_humidity_2m", "dew_point_2m", "precipitation",
-             "cloud_cover", "wind_speed_10m", "shortwave_radiation"]
-    try:
-        if end >= date.today():
-            url = "https://api.open-meteo.com/v1/forecast"
-            params = {"latitude": lat, "longitude": lon, "hourly": ",".join(_vars),
-                      "timezone": "Asia/Kolkata", "past_days": 3, "forecast_days": 16}
-        else:
-            url = "https://archive-api.open-meteo.com/v1/archive"
-            params = {"latitude": lat, "longitude": lon, "hourly": ",".join(_vars),
-                      "timezone": "Asia/Kolkata", "start_date": str(start), "end_date": str(end)}
-        j = requests.get(url, params=params, timeout=30).json()["hourly"]
-        wx = pd.DataFrame(j)
-        wx["time"] = pd.to_datetime(wx["time"])
-        return wx.set_index("time").rename(
-            columns={"precipitation": "precipitation_mm", "cloud_cover": "cloud_cover_pct"})
-    except Exception as e:
-        logger.warning(f"state weather fetch failed ({e}); forecasting without weather")
-        return pd.DataFrame()
-
-
-def _state_event_effect_for_date(session, history, target_date, overrides=None) -> float:
-    """Learned festival event-effect for `target_date`, estimated from the state's
-    OWN daily-peak history — the exact mirror of training's add_state_event_effect
-    (demand + events, no temp), so the served feature equals the trained one.
-
-    Leak-free: `history` is already limited to the forecast's as_of, and
-    causal_effect_feature only ever uses an event's strictly-prior occurrences. A
-    what-if override of is_holiday=0 zeroes it. Returns 0.0 on any error or on a
-    non-event day.
-    """
-    if overrides and "is_holiday" in overrides and int(overrides["is_holiday"]) == 0:
-        return 0.0
-    try:
-        from src.forecasting.event_effects import causal_effect_feature, load_events
-        daily = pd.DataFrame({"mw": history.resample("1D").max()}).dropna()
-        daily["dow"] = daily.index.dayofweek
-        events = load_events(session=session)
-        eff = causal_effect_feature(daily, events)
-        return float(eff.get(pd.Timestamp(target_date).normalize(), 0.0))
-    except Exception as exc:  # pragma: no cover
-        logger.warning(f"state event-effect unavailable ({exc}); using 0")
-        return 0.0
-
-
-def forecast_state_future(
-    state_code: str,
-    resolution: str,
-    target_date: date | None,
-    model,
-    session: Session,
-    coords: tuple | None = None,
-    overrides: dict | None = None,
-    as_of: date | None = None,
-    source: str = "state_demand",
-    pi_scale: float = 1.0,
-) -> dict:
-    """Day-ahead forecast for a non-Delhi state.
-
-    Mirrors ``forecast_future`` but runs on the state's ``demand_mw`` series and
-    its own load-centre weather. Same per-timestep, non-chained-lag discipline
-    (long lags resolve to real history; short lags fall back to the last real
-    value so the diurnal cycle comes from the time features). Returns
-    ``{state, resolution, timestamps, predicted_mw, lower_bound_mw, upper_bound_mw}``.
-    """
-    if not getattr(model, "feature_names", None):
-        raise ValueError("Model does not expose feature_names")
-    expected_features = model.feature_names
-
-    if source == "psp":
-        history = _get_state_psp_history(session, state_code, as_of)
-    else:
-        history = _get_state_history_at_resolution(session, state_code, resolution, as_of)
-    if history.empty:
-        raise ValueError(f"No demand history for state '{state_code}' (source={source})")
-
-    # Default to a true day-ahead: the day after the last observation, so the lag
-    # lookups land on real history rather than a stale gap (states collect at
-    # different freshnesses). Callers can still pass an explicit target_date.
-    if target_date is None:
-        target_date = history.index[-1].date() + timedelta(days=1)
-    logger.info(f"State forecast: {state_code} {resolution} for {target_date} (source={source})")
-
-    # Learned festival event-effect for the target day, from THIS state's own
-    # history — only if the served model uses it (models trained without the
-    # feature pay zero overhead and this stays 0.0).
-    state_event_effect = 0.0
-    if "expected_event_effect_pct" in expected_features:
-        state_event_effect = _state_event_effect_for_date(
-            session, history, target_date, overrides)
-
-    if coords is None:
-        coords = STATE_COORDS.get(state_code)
-    weather_start = min(target_date, history.index[-1].date()) - timedelta(days=2)
-    weather = _get_state_weather_forecast(coords, weather_start, target_date)
-
-    timestamps = _target_timestamps(resolution, target_date)
-    lags = LAG_CONFIGS.get(resolution, LAG_CONFIGS["hourly"])
-    step = _step_delta(resolution)
-    extended = history.copy()
-
-    # data-driven sanity clamp from the state's own observed range
-    hmin, hmax = float(history.min()), float(history.max())
-    lo_clamp, hi_clamp = max(0.0, 0.3 * hmin), 2.5 * hmax
-
-    preds: list[float] = []
-    lows: list[float] = []
-    highs: list[float] = []
-    for ts in timestamps:
-        row = _build_row(
-            ts=ts, extended=extended, weather=weather, session=session,
-            expected_features=expected_features, resolution=resolution,
-            lags=lags, step=step, overrides=overrides,
-            event_effect=state_event_effect, target_col="demand_mw", lag_fallback="seasonal",
-        )
-        X = pd.DataFrame([row], columns=expected_features).fillna(0)
-        try:
-            point, lower, upper = model.predict_interval(X)
-            pred, lo, hi = float(point[0]), float(lower[0]), float(upper[0])
-        except Exception:
-            pred = float(model.predict(X)[0])
-            lo, hi = pred * 0.92, pred * 1.08
-        if pi_scale != 1.0:   # conformal recalibration (served.json pi_scale, see scripts/calibrate_intervals.py)
-            lo = pred - pi_scale * (pred - lo)
-            hi = pred + pi_scale * (hi - pred)
-        pred = float(np.clip(pred, lo_clamp, hi_clamp))
-        lo = float(np.clip(lo, lo_clamp, hi_clamp))
-        hi = float(np.clip(hi, lo_clamp, hi_clamp))
-        preds.append(round(pred, 1))
-        lows.append(round(lo, 1))
-        highs.append(round(hi, 1))
-
-    # Corruption / collapse guard — mirror of the Delhi engine. A day whose peak
-    # falls below the state's own recent observed demand floor is a dead model
-    # (e.g. a corrupt XGBoost reload), not a forecast; fail loudly.
-    recent = extended.tail(max(1, 7 * len(timestamps)))
-    recent_floor = float(recent.min()) if not recent.empty else lo_clamp
-    day_peak = max(preds) if preds else 0.0
-    n_floored = sum(1 for p in preds if p <= lo_clamp + 1.0)
-    if day_peak < recent_floor or n_floored > 0.4 * max(1, len(preds)):
-        raise ValueError(
-            f"{getattr(model, 'name', 'model')} produced a collapsed {resolution} "
-            f"forecast for {state_code} on {target_date}: peak={day_peak:.0f} MW, "
-            f"recent observed floor={recent_floor:.0f} MW — model likely corrupt; "
-            f"refusing to emit it."
-        )
-
-    return {
-        "state": state_code, "resolution": resolution,
-        "timestamps": [str(t) for t in timestamps],
-        "predicted_mw": preds, "lower_bound_mw": lows, "upper_bound_mw": highs,
-    }

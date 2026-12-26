@@ -105,3 +105,25 @@ class TestHolidayScraper:
         scraper = HolidayScraper()
         df = scraper.scrape(date(2026, 1, 1), date(2026, 12, 31))
         assert set(df[df["name"] == "Diwali"]["date"]) == {date(2026, 11, 8)}
+
+
+def test_himachal_month_is_split_into_quarter_hours(monkeypatch):
+    from datetime import datetime
+    from src.data.scrapers import state_sldc
+
+    blocks = [f"{h:02d}:{m:02d} - {h:02d}:{m + 14:02d}" for h in range(24) for m in (0, 15, 30, 45)]
+    table = pd.DataFrame({"No": range(96), "Time Block": blocks, "24-12-2026": range(1500, 1596),
+                          "25-12-2026": [1600] * 78 + ["-"] * 18})
+    asked = []
+
+    class Reply:
+        status_code, text = 200, table.to_html(index=False)
+
+    monkeypatch.setattr(state_sldc.requests, "post", lambda url, data, **kw: asked.append(
+        (data["seldatagetyr"], data["seldatagetmonth"])) or Reply())
+    df = state_sldc.HimachalSLDCScraper().scrape(date(2026, 11, 29), date(2026, 12, 25))
+    assert asked == [(2026, 11), (2026, 12)]
+    assert len(df.drop_duplicates("timestamp")) == 96 + 78
+    first = df.iloc[0]
+    assert (first["timestamp"], first["demand_mw"], first["state_code"]) == (
+        datetime(2026, 12, 24), 1500.0, "himachal_pradesh")

@@ -212,3 +212,41 @@ def coverage_summary() -> dict[str, int]:
     for s in INDIAN_STATES:
         out[s.tier.value] = out.get(s.tier.value, 0) + 1
     return out
+
+
+# Where each state's weather is taken: the city or area with most of its demand.
+WEATHER_POINTS: dict[str, tuple[float, float]] = {
+    "karnataka": (12.9716, 77.5946),       # Bengaluru
+    "bihar": (25.5941, 85.1376),           # Patna
+    "punjab": (30.9010, 75.8573),          # Ludhiana
+    "uttar_pradesh": (26.8467, 80.9462),   # Lucknow
+    "chhattisgarh": (21.2514, 81.6296),    # Raipur
+    "himachal_pradesh": (31.1048, 77.1734),  # Shimla (state load centre)
+    "maharashtra": (19.0760, 72.8777),     # Mumbai
+    "gujarat": (23.0225, 72.5714),         # Ahmedabad
+    "tamil_nadu": (13.0827, 80.2707),      # Chennai
+    "west_bengal": (22.5726, 88.3639),     # Kolkata
+    "rajasthan": (26.9124, 75.7873),       # Jaipur
+    "andhra_pradesh": (16.5062, 80.6480),  # Vijayawada
+    "madhya_pradesh": (23.2599, 77.4126),  # Bhopal
+    "telangana": (17.3850, 78.4867),       # Hyderabad
+    "all_india": (21.1458, 79.0882),       # Nagpur ~ national geographic centre (rough proxy)
+    "haryana": (28.4595, 77.0266),         # Gurugram (NCR load)
+    "kerala": (9.9312, 76.2673),           # Kochi
+    "jharkhand": (23.3441, 85.3096),       # Ranchi
+    "uttarakhand": (30.3165, 78.0322),     # Dehradun
+    "jammu_kashmir": (32.7266, 74.8570),   # Jammu
+    "assam": (26.1445, 91.7362),           # Guwahati
+    "goa": (15.4909, 73.8278),             # Panaji
+    "chandigarh": (30.7333, 76.7794),      # Chandigarh
+    "puducherry": (11.9416, 79.8083),      # Puducherry
+    "sikkim": (27.3314, 88.6138),          # Gangtok
+    "meghalaya": (25.5788, 91.8933),       # Shillong
+    "tripura": (23.8315, 91.2868),         # Agartala
+    "manipur": (24.8170, 93.9368),         # Imphal
+    "mizoram": (23.7271, 92.7176),         # Aizawl
+    "nagaland": (25.9044, 93.7267),        # Dimapur (commercial load centre)
+    "dnh_dd": (20.2766, 73.0169),          # Silvassa (DNH industrial load)
+    "arunachal_pradesh": (27.0844, 93.6053),  # Itanagar
+    "odisha": (20.2961, 85.8245),          # Bhubaneswar
+}

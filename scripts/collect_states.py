@@ -1,4 +1,4 @@
-"""Collect multi-state SLDC demand data (Phase 1: Bihar, Punjab, Uttar Pradesh).
+"""Collect demand data from the states' own load dispatch centres.
 
 Writes to the long-format `state_demand` / `state_demand_discom` tables.
 
@@ -6,13 +6,13 @@ Usage:
   # Today's snapshot/data for all configured states
   python scripts/collect_states.py
 
-  # Backfill a date range (only matters for historical states, e.g. Bihar)
-  python scripts/collect_states.py --start 2026-10-01 --end 2026-10-29
+  # Backfill a date range (Bihar, Karnataka and Himachal Pradesh publish past days)
+  python scripts/collect_states.py --start 2026-10-01 --end 2026-10-29 --states bihar,karnataka,himachal_pradesh
 
   # Specific states only
   python scripts/collect_states.py --states bihar,punjab
 
-Snapshot states (Punjab, UP) have no history endpoint — a range is ignored and
+The other states have no history — a range is ignored and
 only the current value is captured. Use the scheduler to poll them on an interval.
 """
 
@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.data.db.session import get_session, create_tables
 from src.data.db.models import StateDemandRecord
-from src.data.scrapers.state_sldc import STATE_SCRAPERS, SNAPSHOT_STATES
+from src.data.scrapers.state_sldc import HISTORY_SCRAPERS, SNAPSHOT_STATES, STATE_SCRAPERS
 from sqlalchemy import func
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -50,15 +50,17 @@ def main():
     create_tables()
 
     codes = [c.strip() for c in args.states.split(",") if c.strip()] or list(STATE_SCRAPERS)
-    unknown = [c for c in codes if c not in STATE_SCRAPERS]
+    unknown = [c for c in codes if c not in STATE_SCRAPERS and c not in HISTORY_SCRAPERS]
     if unknown:
-        logger.error(f"Unknown state(s): {unknown}. Available: {list(STATE_SCRAPERS)}")
+        logger.error(f"Unknown state(s): {unknown}. Available: {sorted({*STATE_SCRAPERS, *HISTORY_SCRAPERS})}")
         sys.exit(1)
 
     total = 0
     for code in codes:
-        scraper = STATE_SCRAPERS[code]()
-        if code in SNAPSHOT_STATES and (args.start != date.today() or args.end != date.today()):
+        past = args.start != date.today() or args.end != date.today()
+        history = code in HISTORY_SCRAPERS and (past or code not in STATE_SCRAPERS)
+        scraper = HISTORY_SCRAPERS[code][0]() if history else STATE_SCRAPERS[code]()
+        if code in SNAPSHOT_STATES and past and not history:
             logger.info(f"[{code}] snapshot-only source — ignoring date range, capturing current value")
         try:
             with get_session() as session:

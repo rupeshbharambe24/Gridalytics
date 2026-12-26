@@ -39,6 +39,8 @@ class DayAheadForecaster(BaseForecaster):
     calibrate() to hold on forecasts the model was not trained on.
     """
 
+    LEAD, BANDS = "hours_ahead", BANDS
+    CATEGORICAL: list[str] = []
     FILES = {"point": "model.txt", "lower": "model_lower.txt", "upper": "model_upper.txt"}
     EFFECTS_FILE = "holiday_effects.csv"
     OBJECTIVES = {
@@ -53,9 +55,10 @@ class DayAheadForecaster(BaseForecaster):
         self.rounds = rounds
         self.boosters: dict[str, lgb.Booster] = {}
         self.feature_names: list[str] = []
-        self.band_offsets = [0.0] * (len(BANDS) + 1)
+        self.band_offsets = [0.0] * (len(self.BANDS) + 1)
         self.peak_factor = 1.0    # highest 5-minute reading / highest hourly mean
         self.peak_widths = [0.0] * (len(PEAK_BANDS) + 1)
+        self.delay = 0            # whole days between a reading and its publication
         self.metrics: dict = {}
         # What past holidays did to demand; build_features() needs it to forecast.
         self.holiday_effects = past_effects(pd.Series(dtype=float), pd.DataFrame())
@@ -63,7 +66,8 @@ class DayAheadForecaster(BaseForecaster):
     def fit(self, X_train, y_train, X_val=None, y_val=None, sample_weight=None) -> dict:
         self.feature_names = list(X_train.columns)
         change = np.log(np.asarray(y_train, dtype=float) / X_train["base_mw"].to_numpy())
-        data = lgb.Dataset(X_train, change, weight=sample_weight, params={"max_bin": self.params["max_bin"]})
+        data = lgb.Dataset(X_train, change, weight=sample_weight,
+                           categorical_feature=self.CATEGORICAL, params={"max_bin": self.params["max_bin"]})
         for part, objective in self.OBJECTIVES.items():
             self.boosters[part] = lgb.train({**self.params, **objective}, data, self.rounds)
         self.is_fitted = True
@@ -75,9 +79,8 @@ class DayAheadForecaster(BaseForecaster):
         change = self.boosters[part].predict(X[self.feature_names])
         return X["base_mw"].to_numpy() * np.exp(change + offset)
 
-    @staticmethod
-    def _band(X: pd.DataFrame) -> np.ndarray:
-        return np.searchsorted(BANDS, X["hours_ahead"].to_numpy())
+    def _band(self, X: pd.DataFrame) -> np.ndarray:
+        return np.searchsorted(self.BANDS, X[self.LEAD].to_numpy())
 
     def interval_misses(self, X: pd.DataFrame, y) -> np.ndarray:
         """How far each outcome fell outside the raw interval (negative: inside)."""
@@ -126,7 +129,8 @@ class DayAheadForecaster(BaseForecaster):
         meta = {
             "name": self.name, "resolution": self.resolution, "feature_names": self.feature_names,
             "params": self.params, "rounds": self.rounds, "band_offsets": self.band_offsets,
-            "peak_factor": self.peak_factor, "peak_widths": self.peak_widths, "metrics": self.metrics,
+            "peak_factor": self.peak_factor, "peak_widths": self.peak_widths, "delay": self.delay, "metrics": self.metrics,
+            **self._extra_meta(),
         }
         self.holiday_effects.round(5).to_csv(path / self.EFFECTS_FILE, index=False, lineterminator="\n")
         (path / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -139,12 +143,20 @@ class DayAheadForecaster(BaseForecaster):
         model.feature_names = meta["feature_names"]
         model.band_offsets = meta["band_offsets"]
         model.peak_factor, model.peak_widths = meta["peak_factor"], meta["peak_widths"]
-        model.metrics = meta["metrics"]
+        model.metrics, model.delay = meta["metrics"], meta.get("delay", 0)
         model.boosters = {p: lgb.Booster(model_file=str(path / f)) for p, f in cls.FILES.items()}
         effects = pd.read_csv(path / cls.EFFECTS_FILE, parse_dates=["date"])
         model.holiday_effects = effects.rename(columns={str(h): h for h in HOURS})
+        model._read_extra(meta)
         model.is_fitted = True
         return model
+
+    def _extra_meta(self) -> dict:
+        """More to save, for subclasses."""
+        return {}
+
+    def _read_extra(self, meta: dict) -> None:
+        pass
 
     def get_feature_importance(self) -> pd.Series:
         gain = self.boosters["point"].feature_importance("gain")

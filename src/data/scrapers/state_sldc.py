@@ -494,6 +494,47 @@ class KarnatakaLoadCurveScraper(StateSLDCScraper):
 
 
 # ---------------------------------------------------------------------------
+# Himachal Pradesh — whole months of 15-minute demand, up to the last half hour
+# ---------------------------------------------------------------------------
+class HimachalSLDCScraper(StateSLDCScraper):
+    """The site returns one month at a time: a row per 15-minute block, a column per date. From April 2017."""
+    STATE_CODE = "himachal_pradesh"
+    STATE_NAME = "Himachal Pradesh"
+    SOURCE = "hpsldc_15min"
+    URL = "https://hpsldc.com/wp-admin/admin-ajax.php"
+    MAX_MW = 5000.0   # its peak is about 2,800
+
+    def scrape(self, start_date: date, end_date: date) -> pd.DataFrame:
+        rows = []
+        for month in pd.period_range(start_date, end_date, freq="M"):
+            r = self._retry_request(
+                requests.post, self.URL, headers=_UA, timeout=60,
+                data={"action": "demand_day_data", "seldatagetyr": month.year, "seldatagetmonth": month.month})
+            if r.status_code != 200 or not r.text.strip():
+                self.logger.warning(f"Himachal {month}: HTTP {r.status_code}")
+                continue
+            rows += [row for row in self._month(r.text) if start_date <= row["timestamp"].date() <= end_date]
+        return pd.DataFrame(rows)
+
+    def _month(self, html: str) -> list[dict]:
+        for table in pd.read_html(io.StringIO(html)):
+            clock = table.iloc[:, 1].astype(str).str.extract(r"^\s*(\d{1,2}):(\d{2})\s*-")
+            blocks = clock.dropna().astype(int)
+            if len(blocks) < 50:
+                continue
+            rows = []
+            for i, label in enumerate(table.columns[2:], start=2):
+                day = pd.to_datetime(str(label[-1] if isinstance(label, tuple) else label), dayfirst=True, errors="coerce")
+                if pd.isna(day):
+                    continue
+                for block, (hour, minute) in zip(blocks.index, blocks.to_numpy()):
+                    rows.append({"state_code": self.STATE_CODE, "demand_mw": _f(table.iat[block, i]),
+                                 "timestamp": day + pd.Timedelta(hours=int(hour), minutes=int(minute))})
+            return [r for r in rows if r["demand_mw"] is not None]
+        return []
+
+
+# ---------------------------------------------------------------------------
 # Chhattisgarh — server-rendered table, live snapshot (single DISCOM)
 # ---------------------------------------------------------------------------
 class ChhattisgarhSLDCScraper(StateSLDCScraper):
@@ -681,6 +722,13 @@ STATE_SCRAPERS: dict[str, type[StateSLDCScraper]] = {
     "chhattisgarh": ChhattisgarhSLDCScraper,
     "gujarat": GujaratSLDCScraper,
     "maharashtra": MaharashtraSCADAScraper,
+}
+
+# Complete past days, for states whose live page only shows the current value or
+# that have none: the scraper, and how many readings a complete day has at least.
+HISTORY_SCRAPERS: dict[str, tuple[type[StateSLDCScraper], int]] = {
+    "karnataka": (KarnatakaLoadCurveScraper, 20),
+    "himachal_pradesh": (HimachalSLDCScraper, 90),
 }
 
 # Which states carry their own history (support date-range backfill) vs. are

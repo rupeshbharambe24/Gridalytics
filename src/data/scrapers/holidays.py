@@ -241,3 +241,30 @@ class HolidayScraper(BaseScraper):
 
         session.flush()
         return count
+
+
+# State codes of the `holidays` library
+LIBRARY_CODES = {
+    "andhra_pradesh": "AP", "arunachal_pradesh": "AR", "assam": "AS", "bihar": "BR", "chandigarh": "CH",
+    "chhattisgarh": "CG", "delhi": "DL", "dnh_dd": "DH", "goa": "GA", "gujarat": "GJ", "haryana": "HR",
+    "himachal_pradesh": "HP", "jammu_kashmir": "JK", "jharkhand": "JH", "karnataka": "KA", "kerala": "KL",
+    "madhya_pradesh": "MP", "maharashtra": "MH", "manipur": "MN", "meghalaya": "ML", "mizoram": "MZ",
+    "nagaland": "NL", "odisha": "OD", "puducherry": "PY", "punjab": "PB", "rajasthan": "RJ", "sikkim": "SK",
+    "tamil_nadu": "TN", "telangana": "TS", "tripura": "TR", "uttar_pradesh": "UP", "uttarakhand": "UK",
+    "west_bengal": "WB",
+}
+
+
+def state_holidays(state: str, first_year: int, last_year: int) -> pd.DataFrame:
+    """National holidays and festivals plus the state's own: date, name, type, category.
+
+    'all_india' has only the national ones.
+    """
+    common = HolidayScraper().scrape(date(first_year, 1, 1), date(last_year, 12, 31))
+    common = common[common["category"] != "sporting"]
+    if state == "all_india":
+        return common.drop_duplicates(["date", "name"]).sort_values("date", ignore_index=True)
+    library = holidays_lib.India(subdiv=LIBRARY_CODES[state], years=range(first_year, last_year + 1), language="en_US")
+    own = pd.DataFrame([{"date": day, "name": name, "type": "state", "category": "festival"}
+                        for day, names in library.items() for name in split_names(names)])
+    return pd.concat([common, own]).drop_duplicates(["date", "name"]).sort_values("date", ignore_index=True)

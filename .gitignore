@@ -7,8 +7,10 @@ data/backups/
 data/interim/
 data/processed/
 data/raw/
+data/state_weather/
 *.xlsx
 *.csv
+!models/**/holiday_effects.csv
 
 # Models & MLflow
 mlflow/
