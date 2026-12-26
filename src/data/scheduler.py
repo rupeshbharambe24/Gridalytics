@@ -27,7 +27,7 @@ from src.data.scrapers.open_meteo import OpenMeteoScraper
 from src.data.scrapers.holidays import HolidayScraper
 from src.data.scrapers.aqi import AQIScraper
 from src.data.scrapers.state_sldc import STATE_SCRAPERS, HISTORICAL_STATES
-from src.data.scrapers.state_fallback import EnergymapPSPScraper
+from src.data.scrapers.state_fallback import NLDC_STATES, EnergymapPSPScraper, NLDCReportScraper
 from sqlalchemy import func
 
 logging.basicConfig(
@@ -41,16 +41,18 @@ PSP_MAX_CATCHUP_DAYS = 90   # cap on how far a run reaches back after downtime
 GAP_DAYS = 14               # how far back to look for days with missing readings
 DELHI_FULL_DAY = 282        # of 288 readings; a complete day usually has 286-288
 BIHAR_FULL_DAY = 90         # its feed has 100 or more a day, at uneven times
+NATIONAL_FULL_DAY = 90      # of 96 readings
 
 
-def short_days(session, column, full_day: int, *where) -> list[date]:
-    """Past days within GAP_DAYS that have fewer than `full_day` readings."""
+def short_days(session, column, full_day: int, *where, back: int = GAP_DAYS) -> list[date]:
+    """Days within the last `back` that have fewer than `full_day` readings."""
     today = date.today()
-    since = datetime.combine(today - timedelta(days=GAP_DAYS), datetime.min.time())
+    # A day extra: SQLite sorts a plain date before midnight of that same date.
+    since = datetime.combine(today - timedelta(days=back + 1), datetime.min.time())
     rows = session.query(func.date(column), func.count()).filter(
         column >= since, *where).group_by(func.date(column))
     readings = {str(day): n for day, n in rows}
-    days = [today - timedelta(days=i) for i in range(GAP_DAYS, 0, -1)]
+    days = [today - timedelta(days=i) for i in range(back, 0, -1)]
     return [d for d in days if readings.get(d.isoformat(), 0) < full_day]
 
 
@@ -106,29 +108,38 @@ def scrape_states_backfill():
 
 
 def scrape_state_psp_latest():
-    """Universal fallback: daily PSP (per-state peak/energy) for all states.
+    """Daily figures for every state, and national demand every 15 minutes.
 
-    Uses energymap's mirror of the NLDC reports: the official host
-    (report.grid-india.in) no longer resolves, so scraping it silently returned
-    nothing. Reports publish with a 1-2 day lag, so we always re-read the last
-    few days, and reach further back after downtime so gaps heal themselves.
+    From Grid-India's daily report, which comes out a day or two later. The last
+    few days are always read again, and so is any earlier day that lacks a state
+    or national readings. Days whose report cannot be read come from energymap's
+    copy of it, which leaves out some states.
     """
-    logger.info("Starting state PSP (fallback) scrape")
-    scraper = EnergymapPSPScraper()
+    logger.info("Starting daily state report scrape")
     end = date.today() - timedelta(days=1)
+    back = {"back": PSP_MAX_CATCHUP_DAYS}
     with get_session() as session:
-        latest = session.query(func.max(StatePSPDaily.date)).filter(
-            StatePSPDaily.source == "energymap_posoco").scalar()
-    start = end - timedelta(days=PSP_LOOKBACK_DAYS)
-    if latest is not None:
-        start = min(start, latest)
-    start = max(start, end - timedelta(days=PSP_MAX_CATCHUP_DAYS))
-    try:
-        with get_session() as session:
-            count = scraper.run(start, end, session)
-            logger.info(f"State PSP scrape complete: {count} new rows")
-    except Exception as e:
-        logger.error(f"State PSP scrape failed: {e}")
+        gaps = {
+            *short_days(session, StatePSPDaily.date, len(NLDC_STATES), StatePSPDaily.state_code.in_(NLDC_STATES), **back),
+            *short_days(session, StateDemandRecord.timestamp, NATIONAL_FULL_DAY,
+                        StateDemandRecord.state_code == "all_india", **back),
+        }
+    recent = {end - timedelta(days=i) for i in range(PSP_LOOKBACK_DAYS + 1)}
+    report, count = NLDCReportScraper(), 0
+    for day in sorted(gaps | recent):
+        try:
+            with get_session() as session:
+                count += report.run(day, day, session)
+        except Exception as e:
+            logger.error(f"Daily state report for {day} failed: {e}")
+    unread = sorted((gaps | recent) - report.days_read)
+    if unread:
+        try:
+            with get_session() as session:
+                count += EnergymapPSPScraper().run(unread[0], unread[-1], session)
+        except Exception as e:
+            logger.error(f"Copy of the daily state report failed: {e}")
+    logger.info(f"Daily state report scrape complete: {count} new rows, {len(unread)} days without a report")
 
 
 def scrape_weather_latest():
@@ -299,7 +310,7 @@ def start_scheduler():
         name="Multi-State Demand Backfill",
     )
 
-    # Universal fallback: per-state daily PSP (energymap mirror), covers all states.
+    # Grid-India's daily report: every state, plus national demand every 15 minutes.
     # Three slots a day because the host may be asleep overnight; re-runs are idempotent.
     scheduler.add_job(
         scrape_state_psp_latest,
