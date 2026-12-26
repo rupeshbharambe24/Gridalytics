@@ -1,6 +1,8 @@
 """Day-ahead model: only data from before the forecast is made, end to end."""
 
+import subprocess
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -454,3 +456,13 @@ class TestTraining:
                 raise AssertionError("saved")
 
         assert save_if_better(Model(), tmp_path) is False
+
+
+def test_the_repository_has_every_file_the_served_models_need():
+    """A file that is only on the PC that trained the model passes every other test."""
+    root = Path(__file__).resolve().parent.parent
+    tracked = set(subprocess.run(["git", "ls-files", "models"], cwd=root, capture_output=True, text=True,
+                                 check=True).stdout.splitlines())
+    needed = [*DayAheadForecaster.FILES.values(), DayAheadForecaster.EFFECTS_FILE, "meta.json"]
+    missing = [f"models/hourly/day_ahead/{file}" for file in needed if f"models/hourly/day_ahead/{file}" not in tracked]
+    assert missing == []
