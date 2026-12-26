@@ -11,18 +11,17 @@ Status legend: ✅ done · 🔄 in progress · ⬜ planned. Current `main` refle
 
 - **36 states/UTs mapped** in one registry (`src/data/scrapers/states.py`) — region, DISCOMs, data
   source, scraper, tier.
-- **2 states modelled:** **Delhi** (daily / hourly / 5-min) and **Karnataka** (hourly).
-- **State-wise API + dashboard** live (`/api/v1/states`, `/states` page) showing every state's status.
-- All numbers leak-free and reported against a persistence baseline.
+- **33 states and territories forecast:** the daily peak for the week ahead, tested against copying the latest
+  day (3.74% against 5.76% for tomorrow). Delhi, Karnataka, Bihar, Himachal
+  Pradesh and All-India also hour by hour. See [state_models.md](state_models.md).
+- **State-wise API + dashboard** (`/api/v1/states`, `/states` page).
 
 | | Count | Detail |
 |--|--:|--|
 | States/UTs mapped | 36 | full registry |
-| Modelled | 2 | Delhi, Karnataka |
-| Collecting data | 2 | Delhi, Karnataka |
-| Direct scrapers built | 6 | Delhi, Bihar, Punjab, Uttar Pradesh, Karnataka, Chhattisgarh |
-| National fallback (Grid-India PSP) | 29 | code ready; needs the collector to run |
-| Deferred (access-gated) | 1 | Gujarat |
+| With a forecast | 33 | all but Ladakh, Lakshadweep and Andaman & Nicobar, which have no figures |
+| Hour by hour | 4 | Delhi, Karnataka, Bihar, Himachal Pradesh (and All-India) |
+| Own feed collected | 9 | Delhi, Bihar, Punjab, Uttar Pradesh, Karnataka, Chhattisgarh, Gujarat, Maharashtra, Himachal Pradesh |
 | DISCOM-level capable | 3 | Delhi, Bihar, Karnataka |
 
 ---
@@ -37,45 +36,31 @@ backend, Next.js dashboard, automated collection. Leak-free features + honest pe
 - `states.py` registry of all 36 states/UTs.
 - Per-state scrapers (`state_sldc.py`) + Grid-India PSP fallback (`state_fallback.py`).
 - Long-format storage (`state_demand`, `state_demand_discom`, `state_psp_daily`) + Alembic migrations.
-- State-generic trainer (`scripts/train_state.py`) and collector CLI (`scripts/collect_states.py`).
+- Collector CLI (`scripts/collect_states.py`).
 - States API + `/states` dashboard with per-state analysis.
 
-### 🔄 Phase 2 — First states beyond Delhi
-- ✅ **Karnataka** — hourly model (XGBoost 2.46% vs 4.70% persistence), DISCOM-level source.
-- 🔄 **Bihar · Punjab · Uttar Pradesh · Chhattisgarh** — scrapers built; onboard each once it has enough
-  stored history. Bihar & Punjab need `SLDC_INSECURE_TLS=true` (old gov TLS); Bihar/Karnataka are
-  DISCOM-level. Recipe below.
-
-### ⬜ Phase 3 — National fallback live (the other 29 states)
-Run the Grid-India daily-PSP collector so every remaining state gets a **daily** state-total model.
-Gating: `report.grid-india.in` must be reachable from the run host (it was unreachable from the dev
-machine); then schedule the nightly PSP job and train daily models per state.
-
-### ⬜ Phase 4 — Live per-state forecasts
-Generalise the recursive forecast engine (`src/forecasting/future.py`, currently Delhi-specific) so the
-states API serves **day-ahead forecasts** per state, not just status + history + trained-model metrics.
+### ✅ Phases 2–4 — Every state forecast (December 2026)
+- Grid-India's daily report is read from the file itself every night, for all 33 states it covers.
+- One model for every state's daily peak, served for the week ahead.
+- Hourly models for the states that publish complete days.
 
 ### ⬜ Phase 5 — Depth & fidelity
 - More DISCOM-level states where the source allows; deeper historical backfills.
 - Higher resolution where a state exposes it (sub-hourly beyond Delhi/Bihar).
-- Gujarat (deferred) once its source access is sorted.
+- Hourly models for Punjab, Uttar Pradesh, Gujarat, Chhattisgarh and Maharashtra once their live readings
+  cover enough complete days. The collector has to run around the clock for that.
 - Intraday event/festival shapes; per-state weather at the right load centre.
 
 ---
 
-## How to onboard a new state
+## How to add an hourly state
 
-```bash
-# 1. Collect its data into state_demand
-python scripts/collect_states.py --states <code>           # live poll (snapshot states)
-#    (states with a history source, e.g. Karnataka's load-curve, backfill a date range)
+1. Write its scraper in `src/data/scrapers/state_sldc.py` and add it to `STATE_SCRAPERS`, or to
+   `HISTORY_SCRAPERS` if it publishes complete past days.
+2. Collect some history: `python scripts/collect_states.py --states <code> --start 2024-01-01`.
+3. Add it to `STATES` in `scripts/train_state_hourly.py` and run `python scripts/train_state_hourly.py <code>`.
+   The model is saved to `models/states/<code>/hourly/` only if it beats copying the latest day.
 
-# 2. Train — same leak-free pipeline + champion/challenger CV vs persistence
-python scripts/train_state.py <code> --resolution hourly
-```
-
-The model saves to `models/states/<code>/<resolution>/` and the `/states` dashboard flips the state to
-"model trained" automatically. Add the state's load-centre coordinates to `STATE_COORDS` in
-`scripts/train_state.py` so weather features are included.
+The daily peak needs nothing: every state in Grid-India's report is included.
 
 Full per-state source map and scrape methods: **[state_grid_data_sources.md](state_grid_data_sources.md)**.

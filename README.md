@@ -37,24 +37,34 @@
 ## State coverage
 
 Every Indian state/UT is mapped in one registry ([`src/data/scrapers/states.py`](src/data/scrapers/states.py)):
-its regional grid, DISCOMs, data source, and the scraper that handles it. Each state gets a model the
-moment it has data — `python scripts/train_state.py <state>`. Browse it live on the **`/states`** dashboard
-page or the [pipeline walkthrough](https://rupeshbharambe24.github.io/Gridalytics/).
+its regional grid, DISCOMs, data source, and the scraper that handles it. Browse them on the **`/states`**
+dashboard page or the [pipeline walkthrough](https://rupeshbharambe24.github.io/Gridalytics/).
 
-**Trained today — 2 states:**
+**33 states and territories have a forecast** of their daily peak for the week ahead: Delhi from its own model,
+the other 32 from one model trained on all of them. Average error for tomorrow, tested on 2026:
 
-| State | Resolutions | Champion | Leak-free MAPE | vs Persistence | DISCOM-level |
-|:--|:--|:--|--:|--:|:--:|
-| **Delhi** (reference) | daily · hourly · 5-min | LightGBM (one day-ahead model) | 2.95% / 3.22% / 3.33% | 4.82 / 5.67 / 5.67% | ✅ |
-| **Karnataka** | hourly | XGBoost (served via LightGBM) | 2.46% | 4.70% | ✅ (live) |
+| | Model | Copying the latest day |
+|:--|--:|--:|
+| **All 32 states, daily peak** | **3.74%** | 5.76% |
+| Maharashtra, daily peak | 2.62% | 3.88% |
+| Uttar Pradesh, daily peak | 3.80% | 5.14% |
+| Gujarat, daily peak | 3.24% | 5.24% |
+| Tamil Nadu, daily peak | 2.84% | 6.25% |
+| Rajasthan, daily peak | 3.18% | 4.15% |
+| Karnataka, daily peak | 3.66% | 5.90% |
+| All-India, hour by hour | 2.46% | 3.36% |
+| Karnataka, hour by hour | 3.79% | 5.36% |
+| Bihar, hour by hour | 4.74% | 6.09% |
+| Himachal Pradesh, hour by hour | 3.59% | 6.47% |
+
+It is better than copying in every one of them: **[docs/state_models.md](docs/state_models.md)**.
 
 **Rollout across 36 states/UTs:**
 
 | Tier | Count | States |
 |:--|--:|:--|
-| **Direct scraper** | 6 | Delhi, Bihar, Punjab, Uttar Pradesh, Karnataka, Chhattisgarh |
-| **National fallback** (Grid-India PSP) | 29 | all remaining states/UTs — daily per-state demand |
-| **Deferred** (access-gated source) | 1 | Gujarat |
+| **Readings within the day** | 8 | Delhi, Bihar, Punjab, Uttar Pradesh, Karnataka, Chhattisgarh, Gujarat, Maharashtra (and Himachal Pradesh, nightly) |
+| **Grid-India's daily report** | 28 | all others, except that it has no figures for Ladakh, Lakshadweep and Andaman & Nicobar |
 
 DISCOM-level breakdown is available for **Delhi, Bihar, and Karnataka**; the rest are single-utility or
 state-total. Full per-state inventory (sources, methods, how to scrape each): **[docs/state_grid_data_sources.md](docs/state_grid_data_sources.md)**.
@@ -78,9 +88,6 @@ through it. Its 90% range held 89.2% of the hours. The older models in `models/`
 5 minutes, hour or day; they are kept for comparison and not served. See
 **[docs/day_ahead_model.md](docs/day_ahead_model.md)**.
 
-Karnataka (hourly) — the first state beyond Delhi — lands at **2.46%** CV MAPE (R² 0.97) vs **4.70%**
-persistence, on the same leak-free pipeline.
-
 > **Correction (Oct 2026).** Earlier Delhi headline figures (0.18% / 0.50% / 2.65%) were **inflated by a
 > target leak**: the `diff` and rolling features were computed from the value being predicted, so the
 > model effectively saw the answer during training. After fixing it (features now end at `t-1`) and
@@ -99,20 +106,20 @@ Per-state SLDC  ┐
 Grid-India PSP  ┼─► scrapers (states.py registry) ─► state_demand / state_demand_discom ─┐
 Open-Meteo wx   ┘                                                                        │
                                                                                          ▼
-                      leak-free feature pipeline  ─►  champion/challenger CV  ─►  per-state model
+                         what was known the evening before  ─►  one model for all states   
                                                                                          │
                                                                                          ▼
                                            FastAPI /api/v1/states  ─►  /states dashboard
 ```
 
 - **One registry, 36 states** — `states.py` classifies each state as *direct* / *fallback* / *deferred*.
-- **Scrapers** — dedicated collectors for the 6 direct states (`src/data/scrapers/state_sldc.py`), a shared
-  Grid-India daily-PSP collector for the rest (`state_fallback.py`), plus Open-Meteo weather/AQI (any lat/long,
+- **Scrapers** — dedicated collectors for the states with their own feed (`src/data/scrapers/state_sldc.py`), a shared
+  reader of Grid-India's daily report for all of them (`state_fallback.py`), plus Open-Meteo weather/AQI (any lat/long,
   so weather scales for free).
 - **Long-format storage** — `state_demand` (+ `state_demand_discom`) holds any state; Delhi keeps its wide
   5-min table.
-- **State-generic trainer** — `scripts/train_state.py <state>` runs the same leak-free features + champion/
-  challenger CV and reports the result against a persistence baseline.
+- **One model for all states** — `scripts/train_state_daily.py` replays a year of forecasts against copying the
+  latest day, then trains on everything. `scripts/train_state_hourly.py` does the same for hourly states.
 - **State-wise serving** — `/api/v1/states` exposes registry + live collection status + model metrics; the
   `/states` dashboard page renders the coverage map, per-state status, demand and analysis.
 
@@ -120,8 +127,8 @@ Open-Meteo wx   ┘                                                             
 
 ## What's New
 
-- **All-India rollout** — a state registry, per-state + fallback scrapers, a state-generic trainer, a states
-  API, and a `/states` dashboard. Delhi and Karnataka are modelled; the rest light up as data accumulates.
+- **Every state forecast** — one model gives the daily peak of 32 states for the week ahead, aware of each
+  state's own holidays and weather. → [docs/state_models.md](docs/state_models.md)
 - **Leak-free features** — `diff`/rolling target features now end at `t-1` (no train/serve skew); headline
   numbers re-measured honestly against persistence.
 - **Event-aware forecasting layer** — learns each festival/holiday's measured demand impact from ~10 years of
@@ -207,9 +214,11 @@ python scripts/migrate_legacy_data.py
 python scripts/train_day_ahead.py            # served Delhi model
 python scripts/initial_train.py hourly && python scripts/initial_train.py daily
 
-# Any other state: collect its data, then train
-python scripts/collect_states.py --states karnataka            # (+ load-curve backfill for history)
-python scripts/train_state.py karnataka --resolution hourly
+# All other states: collect their data, then train
+python scripts/collect_psp.py --start 2021-05-09               # daily figures of every state
+python scripts/train_state_daily.py                            # daily peaks, one model
+python scripts/collect_states.py --states karnataka --start 2021-05-09
+python scripts/train_state_hourly.py karnataka                 # hour by hour
 
 # Start API
 uvicorn src.api.main:app --reload --port 8000
@@ -348,10 +357,12 @@ Gridalytics/
 ├── frontend/                     # Next.js 14 (incl. /states state-wise page)
 ├── scripts/
 │   ├── collect_states.py         # multi-state collection CLI
-│   ├── train_state.py            # state-generic trainer
+│   ├── train_state_daily.py      # one model for every state's daily peak
+│   ├── train_state_hourly.py     # states with readings within the day
 │   └── initial_train.py · train_5min_model.py
 ├── models/{daily,hourly,5min}/   # Delhi champions
-├── models/states/<state>/        # per-state champions (e.g. karnataka/hourly)
+├── models/states_daily/          # every state's daily peak
+├── models/states/<state>/hourly/ # states with readings within the day
 ├── docs/                         # source map + design write-ups + Pages walkthrough
 └── tests/
 ```

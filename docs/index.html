@@ -237,7 +237,7 @@ footer .mono{color:var(--fg)}
   <h1>Forecasting the <span class="amp">power demand</span> of the Indian grid.</h1>
   <p class="lede">Gridalytics turns free, public grid telemetry into live electricity-demand forecasts — at 5-minute, hourly and daily resolution — and scales the same pipeline from the Delhi grid to every Indian state.</p>
   <div class="stats" id="stats"></div>
-  <p class="note"><span class="dot"></span> Champion models are leak-free and reported against a persistence baseline — honest numbers, no inflated accuracy.</p>
+  <p class="note"><span class="dot"></span> Every figure is for whole days forecast in advance, tested on 2026 and compared with simply copying the latest day.</p>
 </div></section>
 
 <section class="promo"><div class="wrap">
@@ -246,7 +246,7 @@ footer .mono{color:var(--fg)}
     <span class="ptxt">
       <span class="pk">New · Research</span>
       <b>How much do festivals actually move the grid?</b>
-      <span class="pd">A decade of weather-adjusted estimates — Holi −31%, Diwali −17% — and the leak-free signed effect now sharpening Punjab's day-ahead model.</span>
+      <span class="pd">A decade of weather-adjusted estimates — Holi −31%, Diwali −17% — now part of every state's forecast.</span>
     </span>
     <span class="pcta">Read the study <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
   </a>
@@ -264,9 +264,8 @@ footer .mono{color:var(--fg)}
   <h2>One registry, 36 states &amp; UTs</h2>
   <p class="sub"><code class="mono">src/data/scrapers/states.py</code> maps every state to its regional grid, DISCOMs, data source and the scraper that handles it. Tap a state to inspect it.</p>
   <div class="legend">
-    <span><i class="sw direct"></i> Direct scraper (6)</span>
-    <span><i class="sw fallback"></i> National fallback (29)</span>
-    <span><i class="sw deferred"></i> Deferred (1)</span>
+    <span><i class="sw direct"></i> Direct scraper (8)</span>
+    <span><i class="sw fallback"></i> National report (28)</span>
     <span><i class="sw" style="background:var(--accent-2)"></i> DISCOM-level</span>
   </div>
   <div class="maplayout">
@@ -276,12 +275,12 @@ footer .mono{color:var(--fg)}
 </div></section>
 
 <section class="band" id="models"><div class="wrap">
-  <span class="eyebrow">Champion / challenger</span>
-  <h2>Models race on walk-forward CV</h2>
-  <p class="sub">Every retrain runs the same back-tested contest per resolution; the lowest-MAPE model becomes champion. Bars show average error (shorter is better) against the simplest forecast there is: repeating the latest values. The first three are Delhi forecasts of <strong>tomorrow</strong>, all from one hourly model; the fourth is a single <strong>all-India</strong> model predicting the <strong>next 15 minutes</strong>, a much easier task.</p>
+  <span class="eyebrow">Tested on 2026</span>
+  <h2>Better than copying yesterday</h2>
+  <p class="sub">Every retrain replays a year of forecasts with models that only saw earlier data, and a model is kept only if it wins. Bars show average error (shorter is better) against the simplest forecast there is: repeating the latest day. All are forecasts of <strong>tomorrow</strong>: the first three for Delhi, from one hourly model, the fourth for India as a whole.</p>
   <div class="board" id="board"></div>
-  <h3 style="font-size:1.05rem;font-weight:600;margin:28px 0 4px">The state fleet</h3>
-  <p class="sub" style="margin-bottom:14px"><strong>24 state &amp; national models</strong>, every one beating persistence — from a 15-minute national series down to daily peak demand per state. Each is the champion of its own walk-forward contest.</p>
+  <h3 style="font-size:1.05rem;font-weight:600;margin:28px 0 4px">State by state</h3>
+  <p class="sub" style="margin-bottom:14px"><strong>One model for 32 states and territories</strong>. Average error for tomorrow&#39;s peak demand, tested on 2026. The bar shows how much lower it is than when copying the latest day.</p>
   <div class="sfleet" id="sfleet"></div>
   <h3 style="font-size:1.05rem;font-weight:600;margin:28px 0 10px">The roster</h3>
   <div class="roster" id="roster"></div>
@@ -320,8 +319,8 @@ footer .mono{color:var(--fg)}
 })();
 
 /* ---- hero stats ---- */
-var STATS=[['36','states & UTs mapped'],['24','state &amp; national models'],['0.28%','all-India 15-min MAPE'],
-  ['4','forecast resolutions'],['100%','models beating persistence'],['$0','monthly infra cost']];
+var STATS=[['36','states & UTs mapped'],['33','states &amp; UTs with a forecast'],['3.74%','average error, tomorrow\'s peak'],
+  ['5.76%','error of copying the latest day'],['33 of 33','better than copying'],['$0','monthly infra cost']];
 document.getElementById('stats').innerHTML=STATS.map(function(s){
   return '<div class="stat"><b>'+s[0]+'</b><span>'+s[1]+'</span></div>';}).join('');
 
@@ -331,14 +330,14 @@ var STAGES=[
   lead:'Demand comes from State Load Despatch Centres (SLDCs); everything else is weather, air quality and the festival calendar that move it.',
   items:[['SLDC load','Per-state demand (Delhi + DISCOMs, 5-min; most states via Grid-India PSP).'],
    ['Open-Meteo','Hourly weather + 16-day forecast + AQI, by lat/long — scales to any state free.'],
-   ['Grid-India PSP','Daily power-supply position: one row per state — the universal fallback.'],
+   ['Grid-India daily report','Peak demand and energy of every state, and national demand every 15 minutes.'],
    ['Holidays','Indian national holidays + curated festivals (Diwali, Holi, Eid, IPL).']],
-  tools:['delhisldc.org','report.grid-india.in','open-meteo.com','python-holidays']},
+  tools:['delhisldc.org','webcdn.grid-india.in','open-meteo.com','python-holidays']},
  {n:2,t:'Scrapers',tag:'src/data/scrapers',d:'One package per source type, each normalising to a common shape.',
   lead:'Collectors are small, resilient and source-shaped: JSON APIs, server-rendered HTML, PDF reports. They retry, de-duplicate and fail safe.',
   items:[['sldc.py','Delhi 5-min HTML table, by-date.'],
    ['state_sldc.py','Bihar/Punjab/UP (JSON) + Karnataka/Chhattisgarh (HTML); shared validate + dedupe upsert.'],
-   ['state_fallback.py','Grid-India daily PSP parsed for all states → state_psp_daily.'],
+   ['state_fallback.py','Grid-India\'s daily report, every state → state_psp_daily.'],
    ['open_meteo.py · aqi.py','Weather, forecast and AQI from the Open-Meteo APIs.']],
   tools:['requests','httpx','BeautifulSoup','pdfplumber','legacy-TLS adapter']},
  {n:3,t:'Storage',tag:'SQLite → Supabase',d:'Typed, de-duplicated rows in a schema that is migrated, not hand-edited.',
@@ -366,7 +365,7 @@ var STAGES=[
   lead:'The engine extends history with its own predictions to build each next feature row — the same causal recipe as training — and supports as-of back-tests and what-if overrides.',
   items:[['Recursive horizon','Day-ahead to 90 days, per resolution.'],
    ['as_of back-test','Reconstruct any past day using only prior data.'],
-   ['What-if','Override temperature, humidity, AQI, holiday flags.'],
+   ['What-if','Override temperature, humidity, holidays.'],
    ['Intervals','Point + lower/upper bands.']],
   tools:['src/forecasting/future.py','prediction tracker','drift detection']},
  {n:7,t:'Serving & outcome',tag:'API + dashboard',d:'Multi-resolution forecasts through FastAPI and a live Next.js control room.',
@@ -401,7 +400,7 @@ var ST=[
  {c:'Uttar Pradesh',r:'Northern',t:D,m:'JSON',s:'upsldc.org',sc:'UPSLDCScraper',dc:'5 DISCOMs (state total)'},
  {c:'Haryana',r:'Northern',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'UHBVN · DHBVN'},
  {c:'Rajasthan',r:'Northern',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'JVVNL · AVVNL · JdVVNL'},
- {c:'Himachal Pradesh',r:'Northern',t:F,m:'JS dashboard',s:'hpsldc.com',sc:'fallback',dc:'single'},
+ {c:'Himachal Pradesh',r:'Northern',t:F,m:'monthly 15-min tables',s:'hpsldc.com',sc:'HimachalSLDCScraper',dc:'single'},
  {c:'Uttarakhand',r:'Northern',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'single'},
  {c:'Jammu & Kashmir',r:'Northern',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'JPDCL · KPDCL'},
  {c:'Ladakh',r:'Northern',t:F,m:'none yet',s:'SLDC under construction',sc:'fallback',dc:'single'},
@@ -413,8 +412,8 @@ var ST=[
  {c:'Andhra Pradesh',r:'Southern',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'APEPDCL · APSPDCL · APCPDCL'},
  {c:'Puducherry',r:'Southern',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'single'},
  {c:'Lakshadweep',r:'Southern',t:F,m:'none',s:'isolated grid',sc:'fallback',dc:'single'},
- {c:'Maharashtra',r:'Western',t:F,m:'reports / OCR',s:'mahasldc.in',sc:'fallback',dc:'MSEDCL · Tata · Adani · BEST'},
- {c:'Gujarat',r:'Western',t:X,m:'access-gated',s:'sldcguj.com',sc:'— (deferred)',dc:'UGVCL · MGVCL · PGVCL · DGVCL'},
+ {c:'Maharashtra',r:'Western',t:D,m:'SCADA image, OCR',s:'mahasldc.in',sc:'MaharashtraSCADAScraper',dc:'MSEDCL · Tata · Adani · BEST'},
+ {c:'Gujarat',r:'Western',t:D,m:'static HTML',s:'sldcguj.com',sc:'GujaratSLDCScraper',dc:'UGVCL · MGVCL · PGVCL · DGVCL'},
  {c:'Madhya Pradesh',r:'Western',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'3 DISCOMs'},
  {c:'Chhattisgarh',r:'Western',t:D,m:'HTML',s:'sldccg.com',sc:'ChhattisgarhSLDCScraper',dc:'CSPDCL'},
  {c:'Goa',r:'Western',t:F,m:'PSP',s:'Grid-India',sc:'fallback',dc:'single'},
@@ -469,10 +468,9 @@ var BOARD=[
  {res:'5-minute',unit:'Delhi, tomorrow · average error · lower is better',rows:[
    {n:'Gridalytics',cls:'champ',v:3.33,champ:1},{n:'Copy latest day',cls:'base',v:5.67,base:1}],max:7,
    foot:'A smooth curve through the hourly forecast. Better than copying on 251 of 311 days of 2026.'},
- {res:'All-India · 15-minute',unit:'national model · leak-free CV',rows:[
-   {n:'XGBoost',cls:'champ',v:0.28,champ:1},{n:'LightGBM',cls:'chall',v:0.29},
-   {n:'Persistence',cls:'base',v:0.72,base:1}],max:1.0,
-   foot:'One model for the whole-country 15-minute series: 68,736 rows (Nov 2024→, R² ≈ 0.994). Champion & served: XGBoost (0.28%); LightGBM near-tied (0.29%). Beats persistence by 61%.'},
+ {res:'All-India · hourly',unit:'tomorrow · average error · lower is better',rows:[
+   {n:'Gridalytics',cls:'champ',v:2.46,champ:1},{n:'Copy latest day',cls:'base',v:3.36,base:1}],max:7,
+   foot:'National demand from Grid-India\'s daily report. Better than copying on 184 of 267 days of 2026.'},
 ];
 document.getElementById('board').innerHTML=BOARD.map(function(b){
  var rows=b.rows.map(function(r){
@@ -496,38 +494,46 @@ requestAnimationFrame(function(){requestAnimationFrame(function(){
 
 /* ---- state fleet ---- */
 var SF=[
- {n:'All-India',rg:'National',res:'15-min · whole-country series',champ:0.28,pers:0.72,g:61,sm:'XGBoost'},
- {n:'Haryana',rg:'Northern',res:'daily peak · PSP',champ:4.31,pers:9.85,g:56},
- {n:'Himachal Pradesh',rg:'Northern',res:'15-min · HPSLDC',champ:0.92,pers:1.91,g:52,sm:'XGBoost'},
- {n:'Karnataka',rg:'Southern',res:'hourly · KPTCL',champ:2.38,pers:4.71,g:50,tag:'2011→now',sm:'XGBoost'},
- {n:'Sikkim',rg:'Eastern',res:'daily peak · PSP',champ:6.41,pers:12.68,g:49,tag:'~95 MW grid'},
- {n:'Tamil Nadu',rg:'Southern',res:'daily peak · PSP',champ:2.99,pers:5.66,g:47},
- {n:'Chandigarh',rg:'Northern',res:'daily peak · PSP',champ:3.54,pers:6.72,g:47},
- {n:'Uttarakhand',rg:'Northern',res:'daily peak · PSP',champ:3.32,pers:6.24,g:47},
- {n:'Puducherry',rg:'Southern',res:'daily peak · PSP',champ:3.09,pers:5.51,g:44},
- {n:'Bihar',rg:'Eastern',res:'hourly · BSPTCL',champ:1.56,pers:2.72,g:43},
- {n:'Punjab',rg:'Northern',res:'daily peak · PSP',champ:4.54,pers:7.32,g:38,tag:'festival-aware'},
- {n:'Uttar Pradesh',rg:'Northern',res:'daily peak · PSP',champ:3.54,pers:5.37,g:34},
- {n:'Assam',rg:'North-Eastern',res:'daily peak · PSP',champ:3.50,pers:5.33,g:34},
- {n:'Andhra Pradesh',rg:'Southern',res:'daily peak · PSP',champ:2.98,pers:4.19,g:29},
- {n:'Maharashtra',rg:'Western',res:'daily peak · PSP',champ:2.62,pers:3.71,g:29},
- {n:'Mizoram',rg:'North-Eastern',res:'daily peak · PSP',champ:5.60,pers:7.73,g:28},
- {n:'Manipur',rg:'North-Eastern',res:'daily peak · PSP',champ:4.81,pers:6.34,g:24},
- {n:'Kerala',rg:'Southern',res:'daily peak · PSP',champ:3.17,pers:4.06,g:22},
- {n:'Meghalaya',rg:'North-Eastern',res:'daily peak · PSP',champ:3.25,pers:4.10,g:21},
- {n:'Jammu & Kashmir',rg:'Northern',res:'daily peak · PSP',champ:3.27,pers:4.07,g:19},
- {n:'Chhattisgarh',rg:'Western',res:'daily peak · PSP',champ:2.41,pers:2.99,g:19},
- {n:'Goa',rg:'Western',res:'daily peak · PSP',champ:2.51,pers:2.96,g:15},
- {n:'West Bengal',rg:'Eastern',res:'daily peak · PSP',champ:3.12,pers:3.64,g:14},
- {n:'Odisha',rg:'Eastern',res:'daily peak · PSP',champ:3.98,pers:4.12,g:3},
+ {n:"Goa",rg:"Western",champ:2.34,pers:4.46},
+ {n:"Dadra & Nagar Haveli and Daman & Diu",rg:"Western",champ:2.4,pers:3.78},
+ {n:"Maharashtra",rg:"Western",champ:2.62,pers:3.88},
+ {n:"Madhya Pradesh",rg:"Western",champ:2.74,pers:3.31},
+ {n:"Tamil Nadu",rg:"Southern",champ:2.84,pers:6.25},
+ {n:"Kerala",rg:"Southern",champ:2.87,pers:4.91},
+ {n:"Uttarakhand",rg:"Northern",champ:2.98,pers:5.69},
+ {n:"Puducherry",rg:"Southern",champ:3.02,pers:5.69},
+ {n:"Chhattisgarh",rg:"Western",champ:3.09,pers:4.25},
+ {n:"Meghalaya",rg:"North-Eastern",champ:3.12,pers:4.79},
+ {n:"Himachal Pradesh",rg:"Northern",champ:3.16,pers:6.15},
+ {n:"Rajasthan",rg:"Northern",champ:3.18,pers:4.15},
+ {n:"Gujarat",rg:"Western",champ:3.24,pers:5.24},
+ {n:"Jammu & Kashmir",rg:"Northern",champ:3.26,pers:4.25},
+ {n:"Andhra Pradesh",rg:"Southern",champ:3.31,pers:4.12},
+ {n:"West Bengal",rg:"Eastern",champ:3.4,pers:5.89},
+ {n:"Bihar",rg:"Eastern",champ:3.51,pers:4.76},
+ {n:"Jharkhand",rg:"Eastern",champ:3.57,pers:4.63},
+ {n:"Assam",rg:"North-Eastern",champ:3.63,pers:6.41},
+ {n:"Karnataka",rg:"Southern",champ:3.66,pers:5.9},
+ {n:"Uttar Pradesh",rg:"Northern",champ:3.8,pers:5.14},
+ {n:"Telangana",rg:"Southern",champ:3.82,pers:5.08},
+ {n:"Odisha",rg:"Eastern",champ:3.99,pers:5.07},
+ {n:"Arunachal Pradesh",rg:"North-Eastern",champ:4.26,pers:5.88},
+ {n:"Haryana",rg:"Northern",champ:4.27,pers:7.61},
+ {n:"Nagaland",rg:"North-Eastern",champ:4.28,pers:6.04},
+ {n:"Chandigarh",rg:"Northern",champ:4.57,pers:8.56},
+ {n:"Mizoram",rg:"North-Eastern",champ:5.16,pers:8.61},
+ {n:"Manipur",rg:"North-Eastern",champ:5.23,pers:5.97},
+ {n:"Tripura",rg:"North-Eastern",champ:5.42,pers:7.62},
+ {n:"Punjab",rg:"Northern",champ:5.76,pers:7.51},
+ {n:"Sikkim",rg:"Eastern",champ:7.26,pers:12.5},
 ];
+function gain(s){return Math.round(100*(1-s.champ/s.pers));}
 document.getElementById('sfleet').innerHTML=SF.map(function(s){
  return '<div class="scard"><div class="top"><span class="nm">'+s.n+'</span>'+
-   (s.tag?'<span class="tag">'+s.tag+'</span>':'<span class="rg">'+s.rg+'</span>')+'</div>'+
-   '<div class="meta">'+s.res+'</div>'+
-   '<div class="mape"><b>'+s.champ.toFixed(2)+'%</b><span>MAPE · '+(s.sm||'LightGBM')+'</span></div>'+
-   '<div class="sbar"><i data-w="'+s.g+'"></i></div>'+
-   '<div class="gain"><span>vs '+s.pers.toFixed(2)+'% persistence</span><span>−'+s.g+'%</span></div></div>';
+   '<span class="rg">'+s.rg+'</span></div>'+
+   '<div class="mape"><b>'+s.champ.toFixed(2)+'%</b><span>average error</span></div>'+
+   '<div class="sbar"><i data-w="'+gain(s)+'"></i></div>'+
+   '<div class="gain"><span>'+s.pers.toFixed(2)+'% copying</span><span>−'+gain(s)+'%</span></div></div>';
 }).join('');
 requestAnimationFrame(function(){requestAnimationFrame(function(){
  Array.prototype.forEach.call(document.querySelectorAll('.scard .sbar i'),function(b){
@@ -537,8 +543,8 @@ requestAnimationFrame(function(){requestAnimationFrame(function(){
 
 /* ---- roster ---- */
 var MODELS=[
- {role:'Champion',cls:'ch',n:'LightGBM',p:'Gradient-boosted trees. One day-ahead model gives every Delhi forecast, and most states use it too.'},
- {role:'Champion',cls:'ch',n:'XGBoost',p:'Neck-and-neck with LightGBM; wins for all-India, Karnataka and Himachal Pradesh.'},
+ {role:'Champion',cls:'ch',n:'LightGBM',p:'Gradient-boosted trees. Gives every forecast served: Delhi, all states&#39; daily peaks, and the hourly states.'},
+ {role:'Challenger',cls:'cl',n:'XGBoost',p:'Neck-and-neck with LightGBM when predicting only the next step.'},
  {role:'Challenger',cls:'cl',n:'SARIMAX / ARIMA',p:'Classical autocorrelation + 66 exogenous drivers (target lags excluded to avoid leakage).'},
  {role:'Challenger',cls:'cl',n:'NeuralProphet',p:'Trend + seasonality + holiday decomposition with future regressors.'},
  {role:'Challenger',cls:'cl',n:'BiLSTM',p:'PyTorch sequence model — diversity for the ensemble.'},
@@ -548,10 +554,10 @@ document.getElementById('roster').innerHTML=MODELS.map(function(m){
 
 /* ---- outcome ---- */
 var OUT=[
- ['Multi-horizon forecasts','Day-ahead to 90 days, at 5-min, 15-min, hourly and daily resolution.'],
- ['Per-state day-ahead','Every state with a champion model serves its own recursive forecast via one API — festival-aware where it helps.'],
+ ['Multi-horizon forecasts','Tomorrow to 90 days ahead for Delhi, a week for every state.'],
+ ['Every state','Tomorrow\'s peak and the week ahead, aware of each state\'s own festivals.'],
  ['DISCOM breakdown','Sub-regional demand for Delhi, Bihar and Karnataka.'],
- ['What-if explorer','Re-forecast under changed temperature, humidity, AQI or holidays.'],
+ ['What-if explorer','Re-forecast under changed temperature, humidity or holidays.'],
  ['Accuracy tracker','Predicted-vs-actual with rolling MAPE and drift alerts.'],
  ['Live dashboard','Next.js control room: current load, peaks, seasonal view.'],
  ['Zero-cost ops','Vercel + Render + Supabase + GitHub Actions — $0/month.'],

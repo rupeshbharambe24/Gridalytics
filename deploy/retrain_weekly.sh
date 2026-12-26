@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Weekly Gridalytics model retrain wrapper (called by the launchd agent, or by hand).
 #
-# Runs scripts/retrain_all.py against a checkout of `main` (train_state.py + models/
-# live on main). Override the defaults with env vars if your layout differs:
+# Runs scripts/retrain_all.py against a checkout of `main` (models/
+# live there). Override the defaults with env vars if your layout differs:
 #   GRIDALYTICS_REPO  checkout of main (default below)
 #   DATABASE_URL      canonical DB (default: the local sqlite file)
 #
-#   bash deploy/retrain_weekly.sh                 # retrain all
-#   bash deploy/retrain_weekly.sh --only bihar    # one state (args pass through)
+#   bash deploy/retrain_weekly.sh
 set -uo pipefail
 
 REPO="${GRIDALYTICS_REPO:-/Users/rbih/Projects/Experiments/gridalytics/Gridalytics}"
@@ -24,6 +23,6 @@ rc=$?
 echo "=== retrain done rc=$rc $(date) ==="
 
 # Optional automation (left manual by default — uncomment to enable):
-#   git add models/states && git commit -m "chore(models): weekly retrain $(date +%F)" && git push origin main
+#   git add models && git commit -m "chore(models): weekly retrain $(date +%F)" && git push origin main
 #   gdrive-sync push     # refresh the Drive backup with the new model artifacts
 exit $rc

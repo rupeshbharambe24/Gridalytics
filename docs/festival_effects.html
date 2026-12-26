@@ -272,30 +272,28 @@ footer .mono{color:var(--fg)}
 </div></section>
 
 <section class="band" id="production"><div class="wrap">
-  <span class="eyebrow">In production · the disciplined part</span>
-  <h2>Shipped only where it earns its place</h2>
-  <p class="sub">The same signed-magnitude idea is wired into the state fleet as <code>expected_event_effect_pct</code>, estimated causally from <em>each state's own</em> peak series. Before shipping it anywhere, it was ablated across 12 states — and kept only where it beat that state's own baseline.</p>
+  <span class="eyebrow">In production</span>
+  <h2>Every forecast now knows its festivals</h2>
+  <p class="sub">Delhi's model and the one for all other states are told what each holiday did to demand in earlier years, state by state: Pongal in Tamil Nadu, Onam in Kerala, Bihu in Assam. A holiday is never an example for itself, so nothing leaks.</p>
   <div class="prod">
     <div class="pcard">
       <span class="tag">festival-aware</span>
-      <h4>Punjab</h4>
-      <div class="reg">Northern grid · daily peak · PSP</div>
-      <div class="big"><b>4.54%</b><span>CV MAPE</span></div>
+      <h4>Holidays, 2026</h4>
+      <div class="reg">32 states · tomorrow's daily peak</div>
+      <div class="big"><b>4.66%</b><span>average error</span></div>
       <dl>
-        <dt>without feature</dt><dd>4.72%</dd>
-        <dt>improvement</dt><dd>+0.18 pts</dd>
-        <dt>learns Diwali</dt><dd>≈ −10%</dd>
-        <dt>learns Holi</dt><dd>≈ −7%</dd>
-        <dt>vs persistence</dt><dd>7.32%</dd>
+        <dt>copying the latest day</dt><dd>7.49%</dd>
+        <dt>all days</dt><dd>3.74%</dd>
+        <dt>forecasts</dt><dd>981</dd>
       </dl>
     </div>
     <div class="verdict">
       <div class="stamp">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
-        honest ablation, not a blanket switch
+        measured on whole days ahead
       </div>
-      <p>Across the 12-state ablation the feature helps <b>Punjab</b> clearly (+0.18 pts) and <b>Tamil Nadu</b> marginally (+0.05, within fold noise). Everywhere else it is flat or slightly negative — it actively <em>hurts</em> Odisha's short, drift-heavy series.</p>
-      <p>So it ships to <b>Punjab alone</b>. On Delhi, where rich lag features already encode most of the one-step signal, the magnitude isn't in the champion either. The quantification is real and large; the forecasting lever is narrow — and the model only carries it where the back-test says it pays.</p>
+      <p>An earlier test of this feature looked at the <em>next step</em> only, where the last reading already shows most of a festival's effect. It seemed to help Punjab alone.</p>
+      <p>For whole days ahead it matters more. In Delhi it cut the error on Holi from 21% to 5%. Holidays are still harder than ordinary days, most of all those with few earlier years to learn from.</p>
     </div>
   </div>
 </div></section>
@@ -304,7 +302,7 @@ footer .mono{color:var(--fg)}
   <span class="eyebrow">Honest limitations &amp; what's next</span>
   <h2>Where this stops, and where it goes</h2>
   <ul class="limits">
-    <li><b>Daily peak, one city.</b> The decade-long study is Delhi's peak demand only; the production feature generalizes per state, but the causal estimates are only as deep as each state's history.</li>
+    <li><b>Daily peak, one city.</b> The decade-long study is Delhi's peak demand only; the forecasts measure each state's own holidays, but only as far back as its history goes.</li>
     <li><b>Placebo caveat.</b> HAC(7) errors are anti-conservative here (22% of placebo shifts reach p&lt;0.05); the paper draft moves to randomization/block-bootstrap inference. The top seven effects survive regardless.</li>
     <li><b>Intraday shape (open).</b> Festivals reshape the <em>evening peak</em>, which no daily scalar can express. That needs a 5-minute backfill around event dates — the one lever with real upside left.</li>
     <li><b>Calendar freshness (open).</b> Lunar festival dates shift yearly and the hardcoded calendar stops at 2026; a schema-validated LLM pass would keep it current and catch ad-hoc events (a cricket final, a heatwave advisory).</li>
@@ -333,7 +331,7 @@ footer .mono{color:var(--fg)}
 /* hero stats */
 var STATS=[['10 yrs','2015–2024 daily peak'],['−31%','Holi, the largest effect'],
   ['−17%','Diwali (3-day trough)'],['9.5→7.1%','festival-day MAPE, h=7'],
-  ['+0.18 pt','Punjab, in production']];
+  ['21→5%','Delhi\'s error on Holi, in production']];
 document.getElementById('stats').innerHTML=STATS.map(function(s){
   return '<div class="stat"><b>'+s[0]+'</b><span>'+s[1]+'</span></div>';}).join('');
 
