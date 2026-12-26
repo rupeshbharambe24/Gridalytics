@@ -37,7 +37,7 @@ from sqlalchemy import func
 from src.data.db.models import (
     DemandRecord, StateDemandRecord, StatePSPDaily, WeatherRecord, HolidayRecord,
 )
-from src.forecasting.day_ahead import forecast_days
+from src.forecasting.day_ahead import at_resolution, forecast_days
 from src.data.scrapers.open_meteo import COLUMNS as WEATHER_COLUMNS, OpenMeteoScraper
 from src.features.temporal import LAG_CONFIGS
 from src.features.rolling import WINDOW_CONFIGS
@@ -299,7 +299,8 @@ def forecast_future(
     logger.info(f"Future forecast: {resolution} for {target_date}")
 
     if getattr(model, "name", None) == "day_ahead":
-        return forecast_days(model, session, [target_date], overrides, as_of)[target_date]
+        day = forecast_days(model, session, [target_date], overrides, as_of)[target_date]
+        return at_resolution(day, resolution, model)
 
     if not hasattr(model, "feature_names") or not model.feature_names:
         raise ValueError("Model does not expose feature_names")

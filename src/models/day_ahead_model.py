@@ -24,6 +24,8 @@ DEFAULT_PARAMS = {
 
 # The interval is widened separately for each of these lead times (hours).
 BANDS = (24, 48, 120)
+# Likewise the interval of the day's peak, for these lead times (days).
+PEAK_BANDS = (1, 2, 4)
 
 
 class DayAheadForecaster(BaseForecaster):
@@ -49,6 +51,8 @@ class DayAheadForecaster(BaseForecaster):
         self.boosters: dict[str, lgb.Booster] = {}
         self.feature_names: list[str] = []
         self.band_offsets = [0.0] * (len(BANDS) + 1)
+        self.peak_factor = 1.0    # highest 5-minute reading / highest hourly mean
+        self.peak_widths = [0.0] * (len(PEAK_BANDS) + 1)
         self.metrics: dict = {}
 
     def fit(self, X_train, y_train, X_val=None, y_val=None, sample_weight=None) -> dict:
@@ -103,6 +107,12 @@ class DayAheadForecaster(BaseForecaster):
         upper = np.maximum(self._mw("upper", X, widen), point)
         return point, lower, upper
 
+    def predict_peak(self, hourly: np.ndarray, lead_days: int) -> tuple[float, float, float]:
+        """The day's peak and its 90% interval, from that day's hourly forecast."""
+        peak = float(np.max(hourly)) * self.peak_factor
+        width = self.peak_widths[np.searchsorted(PEAK_BANDS, lead_days)]
+        return peak, peak * np.exp(-width), peak * np.exp(width)
+
     def save(self, path: str | Path) -> None:
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
@@ -111,7 +121,7 @@ class DayAheadForecaster(BaseForecaster):
         meta = {
             "name": self.name, "resolution": self.resolution, "feature_names": self.feature_names,
             "params": self.params, "rounds": self.rounds, "band_offsets": self.band_offsets,
-            "metrics": self.metrics,
+            "peak_factor": self.peak_factor, "peak_widths": self.peak_widths, "metrics": self.metrics,
         }
         (path / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
@@ -122,6 +132,7 @@ class DayAheadForecaster(BaseForecaster):
         model = cls(meta["resolution"], meta["params"], meta["rounds"])
         model.feature_names = meta["feature_names"]
         model.band_offsets = meta["band_offsets"]
+        model.peak_factor, model.peak_widths = meta["peak_factor"], meta["peak_widths"]
         model.metrics = meta["metrics"]
         model.boosters = {p: lgb.Booster(model_file=str(path / f)) for p, f in cls.FILES.items()}
         model.is_fitted = True

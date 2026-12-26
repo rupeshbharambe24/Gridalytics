@@ -111,7 +111,7 @@ export default function InfoPage() {
               <tr className="border-b border-border/50">
                 <td className="p-2.5"><Badge variant="outline" className="text-xs">5-Minute</Badge></td>
                 <td className="p-2.5">Average MW during that 5-min window</td>
-                <td className="p-2.5 text-center font-mono">286</td>
+                <td className="p-2.5 text-center font-mono">288</td>
                 <td className="p-2.5 font-mono">5:00 AM → 2,850 MW</td>
               </tr>
               <tr className="border-b border-border/50">
@@ -122,20 +122,20 @@ export default function InfoPage() {
               </tr>
               <tr className="border-b border-border/50">
                 <td className="p-2.5"><Badge variant="outline" className="text-xs">Daily</Badge></td>
-                <td className="p-2.5">Average MW across all 24 hours (avg of all 286 five-min readings)</td>
+                <td className="p-2.5">Peak MW of the day (its highest five-min reading)</td>
                 <td className="p-2.5 text-center font-mono">1</td>
-                <td className="p-2.5 font-mono">March 29 → 3,800 MW (avg)</td>
+                <td className="p-2.5 font-mono">March 29 → 5,260 MW (peak)</td>
               </tr>
             </tbody>
           </table>
         </div>
 
         <div className="rounded-lg bg-accent/30 p-4 border border-border">
-          <p className="text-xs font-medium text-foreground mb-2">Why daily and hourly values look similar:</p>
+          <p className="text-xs font-medium text-foreground mb-2">How the three fit together:</p>
           <p className="text-xs">
-            If hourly predictions range from 2,500 MW (night) to 5,200 MW (afternoon peak), the daily prediction will be
-            their average: ~3,800 MW. This is correct — they're both measuring the same thing (instantaneous power in MW),
-            just averaged over different time periods. The daily value is NOT the sum of hourly values.
+            All three come from one hourly forecast. The 5-minute values are a smooth curve through it, and the daily value
+            is its peak, raised by about 1% because the highest 5-minute reading is a little above the highest hourly average.
+            If hourly predictions range from 2,500 MW (night) to 5,200 MW (afternoon), the daily prediction is about 5,260 MW.
           </p>
           <div className="mt-3 font-mono text-xs space-y-1">
             <p className="text-muted-foreground">To calculate total daily energy consumption:</p>
@@ -485,17 +485,17 @@ export default function InfoPage() {
           via the Model dropdown:
         </p>
         <ul className="list-disc list-inside space-y-1 text-xs">
-          <li><strong className="text-foreground">Auto (Best)</strong> — Uses the champion model for the selected resolution. Recommended for most use cases.</li>
-          <li><strong className="text-foreground">LightGBM</strong> — Gradient boosting. Fastest, best for 5-minute. Optuna-tuned version available for hourly.</li>
-          <li><strong className="text-foreground">XGBoost</strong> — Gradient boosting. Champion for hourly resolution.</li>
+          <li><strong className="text-foreground">Day-ahead (best)</strong> — The only model trained to forecast whole days in advance. Used everywhere on this site.</li>
+          <li><strong className="text-foreground">LightGBM</strong> — Gradient boosting, trained to predict only the next step (5 minutes, hour or day). Kept for comparison.</li>
+          <li><strong className="text-foreground">XGBoost</strong> — Gradient boosting, also trained to predict only the next step. Kept for comparison.</li>
           <li><strong className="text-foreground">SARIMAX / ARIMA</strong> — Classical time-series models that take the full engineered feature set (~66 exogenous drivers) and model demand's own autocorrelation. Challenger / diversity models, strongest at daily resolution; not champions.</li>
           <li><strong className="text-foreground">NeuralProphet</strong> — Prophet-style trend / seasonality / holiday decomposition with neural components and configurable regressors. Best at daily resolution.</li>
           <li><strong className="text-foreground">Ensemble</strong> — Weighted average of all loaded models. Can be more stable but not always most accurate.</li>
           <li><strong className="text-foreground">LSTM / BiLSTM</strong> — Deep learning. Captures sequence patterns but less accurate than tree models on this data.</li>
         </ul>
         <p className="text-xs mt-2">
-          For most users, <strong className="text-foreground">Auto</strong> is the best choice. It automatically selects
-          the champion model for each resolution (LightGBM for 5-min and daily, XGBoost for hourly).
+          Keep <strong className="text-foreground">Day-ahead</strong> selected unless you want to compare: on whole days in
+          advance, the other models do about as well as repeating yesterday, or worse.
         </p>
       </Section>
 

@@ -80,19 +80,20 @@ def reload_models() -> dict:
 
 def get_model(resolution: str, model_name: str | None = None):
     """Get a loaded model by resolution and optional name."""
-    if model_name:
-        key = f"{resolution}_{model_name}"
-        return _models.get(key)
-
     # The day-ahead model is the only one trained for what is served: demand hours
-    # or days ahead (docs/day_ahead_model.md).
-    #
+    # or days ahead (docs/day_ahead_model.md). Its hourly forecast also gives the
+    # 5-minute and daily ones.
+    if model_name in (None, "day_ahead") and "hourly_day_ahead" in _models:
+        return _models["hourly_day_ahead"]
+    if model_name:
+        return _models.get(f"{resolution}_{model_name}")
+
     # Of the one-step models, prefer LightGBM: it is the reliably-serializable Delhi model. XGBoost is
     # currently unusable in this environment (xgboost 2.1.4 × sklearn 1.9.1 both
     # fails to save and reloads a corrupt model that predicts ~0 — see
     # docs/model_serving.md); keep it reachable by explicit name for comparison,
     # but never let it become the default served model by accident.
-    for name in ["day_ahead", "lightgbm", "xgboost"]:
+    for name in ["lightgbm", "xgboost"]:
         key = f"{resolution}_{name}"
         if key in _models:
             return _models[key]

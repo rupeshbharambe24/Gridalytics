@@ -1,10 +1,15 @@
-"""Hourly forecasts from the day-ahead model: load inputs, build features, predict."""
+"""Forecasts from the day-ahead model: load inputs, build features, predict.
+
+The model forecasts hourly means. Five-minute values and the day's peak are read
+off that forecast, so the three resolutions always agree with each other.
+"""
 
 import logging
 from datetime import date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import CubicSpline
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -19,19 +24,53 @@ MIN_READINGS = 6       # of 12 five-minute readings, for an hour to count
 HISTORY_DAYS = 45      # features look back at most five weeks from the origin
 
 
-def load_hourly_demand(session: Session, start: datetime | None = None, end: datetime | None = None) -> pd.Series:
-    """Hourly mean demand in [start, end), without hours that are mostly missing."""
+def load_readings(session: Session, start: datetime | None = None, end: datetime | None = None) -> pd.Series:
+    """Five-minute demand readings in [start, end)."""
     q = session.query(DemandRecord.timestamp, DemandRecord.delhi_mw).filter(DemandRecord.delhi_mw > 0)
     if start is not None:
         q = q.filter(DemandRecord.timestamp >= start)
     if end is not None:
         q = q.filter(DemandRecord.timestamp < end)
     rows = q.order_by(DemandRecord.timestamp).all()
-    if not rows:
-        return pd.Series(dtype=float)
-    readings = pd.Series([r.delhi_mw for r in rows], index=pd.DatetimeIndex([r.timestamp for r in rows]))
+    return pd.Series([r.delhi_mw for r in rows], index=pd.DatetimeIndex([r.timestamp for r in rows]), dtype=float)
+
+
+def hourly_means(readings: pd.Series) -> pd.Series:
+    """Hourly mean demand, without hours that are mostly missing."""
+    if readings.empty:
+        return readings
     hourly = readings.resample("1h").agg(["mean", "count"])
     return hourly["mean"][hourly["count"] >= MIN_READINGS]
+
+
+def five_minute_curve(hourly: np.ndarray) -> np.ndarray:
+    """288 values on a smooth curve through 24 hourly means."""
+    middle = np.arange(24) * 60 + 27.5   # readings are taken at :00 to :55
+    return CubicSpline(middle, hourly)(np.arange(0, 1440, 5))
+
+
+def at_resolution(day: dict, resolution: str, model) -> dict:
+    """One day from forecast_days() as hourly values, 5-minute values or its peak."""
+    if resolution == "hourly":
+        return day
+    start = pd.Timestamp(day["timestamps"][0])
+    if resolution == "daily":
+        times = [start]
+        point, lower, upper = ([v] for v in model.predict_peak(day["predicted_mw"], day["lead_days"]))
+    elif resolution == "5min":
+        times = pd.date_range(start, periods=288, freq="5min")
+        point, lower, upper = (five_minute_curve(day[k]) for k in
+                               ("predicted_mw", "lower_bound_mw", "upper_bound_mw"))
+        lower, upper = np.minimum(lower, point), np.maximum(upper, point)
+    else:
+        raise ValueError(f"No day-ahead forecast at {resolution} resolution")
+    return {
+        "timestamps": [str(t) for t in times],
+        "predicted_mw": np.round(point, 1).tolist(),
+        "lower_bound_mw": np.round(lower, 1).tolist(),
+        "upper_bound_mw": np.round(upper, 1).tolist(),
+        "lead_days": day["lead_days"],
+    }
 
 
 def _apply_what_if(weather: pd.DataFrame, hours: pd.DatetimeIndex, overrides: dict) -> pd.DataFrame:
@@ -65,7 +104,7 @@ def forecast_days(
     as_of: date | None = None,
     evening_before: bool = False,
 ) -> dict[date, dict]:
-    """Forecast every hour of each day.
+    """Forecast every hour of each day. `lead_days` is 1 for the day after the latest data.
 
     Uses all demand known now, or only demand before `as_of`. With
     `evening_before`, each day is forecast from the demand known when that day
@@ -84,8 +123,8 @@ def forecast_days(
     # Long lead times look further back, by the lead time once more.
     known_until = min(end, first_day)
     lead_days = max((last_day - end).days + 1, 0)
-    demand = load_hourly_demand(
-        session, (known_until - timedelta(days=HISTORY_DAYS + 2 * lead_days)).to_pydatetime(), end.to_pydatetime())
+    demand = hourly_means(load_readings(
+        session, (known_until - timedelta(days=HISTORY_DAYS + 2 * lead_days)).to_pydatetime(), end.to_pydatetime()))
     if demand.empty:
         raise ValueError("No historical demand data available")
 
@@ -119,5 +158,6 @@ def forecast_days(
             "predicted_mw": point[s].tolist(),
             "lower_bound_mw": lower[s].tolist(),
             "upper_bound_mw": upper[s].tolist(),
+            "lead_days": int(X["hours_ahead"].iloc[24 * i] // 24) + 1,
         }
     return out
