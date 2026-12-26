@@ -2,21 +2,18 @@
 
 ## Weekly model retrain
 
-Refreshes every served state model on the latest data and re-emits each
-`served.json` (metrics + data provenance/size/period + feature list), which is
-what the dashboard model cards and `/api/v1/states` read.
+Retrains every served model on the latest data. A model is only replaced if it still
+beats copying the latest known day in its test.
 
-- **`scripts/retrain_all.py`** — the driver. Explicit `MANIFEST` of how each
-  state/resolution model is trained (source, span, weather). `--only <state>`,
-  `--dry-run`.
+- **`scripts/retrain_all.py`** — runs the trainers for Delhi, all states' daily peaks
+  and the hourly states.
 - **`deploy/retrain_weekly.sh`** — wrapper: sets `DATABASE_URL`, runs the driver
-  against a checkout of `main`, logs. Args pass through.
+  against a checkout of `main`, logs.
 - **`deploy/com.gridalytics.retrain.plist`** — launchd agent, Sundays 03:30.
 
 ### Run once now
 ```bash
-bash deploy/retrain_weekly.sh            # all models
-bash deploy/retrain_weekly.sh --only bihar
+bash deploy/retrain_weekly.sh
 ```
 
 ### Schedule it
@@ -27,7 +24,7 @@ launchctl load ~/Library/LaunchAgents/com.gridalytics.retrain.plist
 ```
 
 **Requires a checkout of `main`** at the path in the wrapper/plist (where
-`train_state.py` and `models/` live). If your working tree is on another branch,
+`models/` lives). If your working tree is on another branch,
 set `GRIDALYTICS_REPO` to a main checkout or keep a dedicated one. By default the
 wrapper only trains; uncomment its last lines to auto-commit/push the refreshed
 models and run `gdrive-sync push`.
@@ -50,5 +47,6 @@ This registers the **Gridalytics Scheduler** task: it starts at logon and is res
 within 15 minutes if it exits. Log: `%LOCALAPPDATA%\Gridalytics\scheduler.log`. Nothing is
 collected while the PC is asleep or you are signed out. On waking, every overdue job runs
 once, and Delhi, Bihar, weather and the daily state reports are fetched for the missed days
-(Delhi and Bihar up to 14 days back). Snapshot-only states (Punjab, UP, Karnataka,
-Chhattisgarh, Gujarat, Maharashtra) cannot be backfilled for that time.
+(Delhi, Bihar, Karnataka and Himachal Pradesh up to 14 days back, the daily reports 90).
+Punjab, Uttar Pradesh, Chhattisgarh, Gujarat and Maharashtra only show the current value,
+so their readings from that time are lost.

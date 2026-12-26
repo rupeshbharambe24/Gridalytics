@@ -26,7 +26,7 @@ from src.data.scrapers.sldc import SLDCScraper
 from src.data.scrapers.open_meteo import OpenMeteoScraper
 from src.data.scrapers.holidays import HolidayScraper
 from src.data.scrapers.aqi import AQIScraper
-from src.data.scrapers.state_sldc import STATE_SCRAPERS, HISTORICAL_STATES
+from src.data.scrapers.state_sldc import HISTORICAL_STATES, HISTORY_SCRAPERS, STATE_SCRAPERS
 from src.data.scrapers.state_fallback import NLDC_STATES, EnergymapPSPScraper, NLDCReportScraper
 from sqlalchemy import func
 
@@ -99,12 +99,27 @@ def scrape_states_latest(days_back: int = 0):
 
 
 def scrape_states_backfill():
-    """Re-read history-capable states (Bihar): 3 days, or back to the first gap."""
+    """Re-read states that publish complete past days, from the first gap on.
+
+    Bihar's live feed has its history: 3 days are always read again. Karnataka
+    and Himachal Pradesh publish theirs separately.
+    """
     with get_session() as session:
         gaps = short_days(session, StateDemandRecord.timestamp, BIHAR_FULL_DAY,
                           StateDemandRecord.state_code == "bihar")
     first = min(gaps, default=date.today())
     scrape_states_latest(days_back=max(3, (date.today() - first).days))
+
+    for code, (scraper_cls, full_day) in HISTORY_SCRAPERS.items():
+        try:
+            with get_session() as session:
+                scraper = scraper_cls()
+                gaps = short_days(session, StateDemandRecord.timestamp, full_day,
+                                  StateDemandRecord.state_code == code, StateDemandRecord.source == scraper.SOURCE)
+                count = scraper.run(min(gaps, default=date.today()), date.today(), session)
+                logger.info(f"[{code}] {count} new rows of complete days")
+        except Exception as e:
+            logger.error(f"History of {code} failed: {e}")
 
 
 def scrape_state_psp_latest():
@@ -302,7 +317,7 @@ def start_scheduler():
         name="Multi-State Demand Snapshot",
     )
 
-    # Multi-state backfill: nightly, for history-capable states (Bihar).
+    # Nightly, for states that publish complete past days.
     scheduler.add_job(
         scrape_states_backfill,
         CronTrigger(hour=1, minute=15),

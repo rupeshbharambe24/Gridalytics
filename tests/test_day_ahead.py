@@ -11,6 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from scripts.train_state_hourly import STATES as HOURLY_STATES
 from src.data.db.models import (
     Base, DemandRecord, HolidayRecord, PredictionLog, PredictionLogHourly, WeatherRecord,
 )
@@ -463,6 +464,7 @@ def test_the_repository_has_every_file_the_served_models_need():
     root = Path(__file__).resolve().parent.parent
     tracked = set(subprocess.run(["git", "ls-files", "models"], cwd=root, capture_output=True, text=True,
                                  check=True).stdout.splitlines())
+    folders = ["models/hourly/day_ahead", "models/states_daily",
+               *(f"models/states/{state}/hourly" for state in HOURLY_STATES)]
     needed = [*DayAheadForecaster.FILES.values(), DayAheadForecaster.EFFECTS_FILE, "meta.json"]
-    missing = [f"models/hourly/day_ahead/{file}" for file in needed if f"models/hourly/day_ahead/{file}" not in tracked]
-    assert missing == []
+    assert [f"{folder}/{file}" for folder in folders for file in needed if f"{folder}/{file}" not in tracked] == []

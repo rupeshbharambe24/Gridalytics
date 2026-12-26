@@ -77,6 +77,7 @@ def delhi(monkeypatch):
 def bihar(monkeypatch):
     fake = FakeScraper()
     monkeypatch.setattr(scheduler, "STATE_SCRAPERS", {"bihar": fake})
+    monkeypatch.setattr(scheduler, "HISTORY_SCRAPERS", {})
     return fake
 
 
@@ -130,6 +131,27 @@ def test_bihar_backfill_reads_three_days_when_nothing_is_missing(session, bihar)
         store_bihar(session, ago(i))
     scheduler.scrape_states_backfill()
     assert bihar.days == [ago(3), ago(2), ago(1), TODAY]
+
+
+def test_karnataka_and_himachal_history_is_read_from_the_first_missing_day(session, monkeypatch, bihar):
+    """Their live pages only show the current value; complete days are published elsewhere."""
+    karnataka, himachal = FakeScraper(), FakeScraper()
+    monkeypatch.setattr(scheduler, "HISTORY_SCRAPERS", {"karnataka": (karnataka, 20), "himachal_pradesh": (himachal, 90)})
+    karnataka.SOURCE, himachal.SOURCE = "ksldc_loadcurve", "hpsldc_15min"
+    for i in range(1, 20):
+        start = datetime.combine(ago(i), time())
+        if i not in (2, 3):
+            session.add_all(StateDemandRecord(state_code="karnataka", demand_mw=9000.0, source="ksldc_loadcurve",
+                                              timestamp=start + timedelta(hours=h)) for h in range(24))
+        # live readings do not make a day complete
+        session.add_all(StateDemandRecord(state_code="karnataka", demand_mw=9000.0, source="ksldc",
+                                          timestamp=start + timedelta(hours=h, minutes=7)) for h in range(24))
+        session.add_all(StateDemandRecord(state_code="himachal_pradesh", demand_mw=1500.0, source="hpsldc_15min",
+                                          timestamp=start + timedelta(minutes=15 * k)) for k in range(96))
+    session.commit()
+    scheduler.scrape_states_backfill()
+    assert karnataka.days == [ago(3), ago(2), ago(1), TODAY]
+    assert himachal.days == [TODAY]
 
 
 @pytest.fixture

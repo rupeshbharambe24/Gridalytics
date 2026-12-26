@@ -1,104 +1,130 @@
-# State models — the all-India fleet
+# State forecasts
 
-**Status (Nov 2026).** Beyond Delhi's three resolutions, Gridalytics serves **24 curated
-state & national demand models**, each the champion of its own leak-free walk-forward
-contest and **each beating the persistence baseline**. The set is deliberately curated:
-`train_state.py` saves every champion it trains (and `served.json` flags the ones that lose
-to persistence), but only models that genuinely beat "tomorrow = today" are served on `main`.
+Every state and territory in Grid-India's daily report has a forecast of its **daily peak demand** for the
+next seven days. All 32 of them (Delhi has [its own model](day_ahead_model.md)) come from **one model**.
+Karnataka, Bihar, Himachal Pradesh and India as a whole are also forecast **hour by hour**.
 
-| Model | Region | Resolution | Source | Champion CV MAPE | Persistence | Gain | Notes |
-|---|---|---|---:|---:|---:|---:|---|
-| All-India | national | 15-min | SLDC | **0.28%** | 0.72% | 61% | one model, whole-country 15-min series |
-| Haryana | Northern | daily peak | PSP | **4.31%** | 9.85% | 56% | NCR load centre |
-| Himachal Pradesh | Northern | 15-min | HPSLDC | **0.92%** | 1.91% | 52% | 2017→, 335k rows |
-| Karnataka | Southern | hourly | KPTCL | **2.38%** | 4.71% | 50% | back-extended to 2011 (138k rows) |
-| Sikkim | Eastern | daily peak | PSP | **6.41%** | 12.68% | 49% | tiny grid (~95 MW peak) |
-| Tamil Nadu | Southern | daily peak | PSP | **2.99%** | 5.66% | 47% | |
-| Chandigarh | Northern | daily peak | PSP | **3.54%** | 6.72% | 47% | UT |
-| Uttarakhand | Northern | daily peak | PSP | **3.32%** | 6.24% | 47% | |
-| Puducherry | Southern | daily peak | PSP | **3.09%** | 5.51% | 44% | UT |
-| Bihar | Eastern | hourly | BSPTCL | **1.56%** | 2.72% | 43% | TLS via pinned CA (verify on) |
-| Punjab | Northern | daily peak | PSP | **4.54%** | 7.32% | 38% | **festival event-effect feature** |
-| Uttar Pradesh | Northern | daily peak | PSP | **3.54%** | 5.37% | 34% | |
-| Assam | North-Eastern | daily peak | PSP | **3.50%** | 5.33% | 34% | |
-| Andhra Pradesh | Southern | daily peak | PSP | **2.98%** | 4.19% | 29% | |
-| Maharashtra | Western | daily peak | PSP | **2.62%** | 3.71% | 29% | |
-| Mizoram | North-Eastern | daily peak | PSP | **5.60%** | 7.73% | 28% | small NE grid |
-| Manipur | North-Eastern | daily peak | PSP | **4.81%** | 6.34% | 24% | |
-| Kerala | Southern | daily peak | PSP | **3.17%** | 4.06% | 22% | |
-| Meghalaya | North-Eastern | daily peak | PSP | **3.25%** | 4.10% | 21% | |
-| Jammu & Kashmir | Northern | daily peak | PSP | **3.27%** | 4.07% | 19% | |
-| Chhattisgarh | Western | daily peak | PSP | **2.41%** | 2.99% | 19% | direct HTML scraper exists |
-| Goa | Western | daily peak | PSP | **2.51%** | 2.96% | 15% | |
-| West Bengal | Eastern | daily peak | PSP | **3.12%** | 3.64% | 14% | |
-| Odisha | Eastern | daily peak | PSP | **3.98%** | 4.12% | 3% | only beats persistence with lag-365 dropped |
+## Results
 
-Most are served by **LightGBM**; **all-India (15-min), Karnataka (hourly) and Himachal Pradesh
-(15-min) are served by XGBoost**, which is their CV champion. (These three previously fell back to
-the near-tied LightGBM because XGBoost could not be persisted under xgboost 2.1.4 / scikit-learn 1.9
-— `XGBRegressor.save_model` raised `_estimator_type undefined`; fixed with a one-line compatibility
-shim in `src/models/xgboost_model.py`, so the true champion is now served. See issue #15.)
-`served.json` records both candidates' CV scores for every model.
+Average error (MAPE), 2026-01-03 to 2026-12-24, 11,335 forecasts per row:
 
-The nine most recent daily models (Haryana, Chandigarh, Uttarakhand, Puducherry, Assam,
-Kerala, Jammu & Kashmir, Chhattisgarh, Goa) came from a **Nov 2026 fleet-expansion sweep** of
-previously-untried PSP series on the dense 2021-05→ span, each with Open-Meteo weather at a new
-load-centre city (`train_state.STATE_COORDS`). Of the ten states swept, nine beat persistence;
-**Jharkhand** was the only one that did not (−0.19 pts) and is not served.
+| Daily peak for | Model | Copy latest day | 90% range held |
+|:--|--:|--:|--:|
+| Tomorrow | **3.74%** | 5.76% | 89% |
+| 2 days ahead | **4.09%** | 6.41% | 89% |
+| 4 days ahead | **4.63%** | 7.20% | 89% |
+| 7 days ahead | **5.21%** | 7.70% | 88% |
 
-A **second sweep** then added four small Eastern/North-Eastern grids — **Sikkim, Mizoram,
-Manipur, Meghalaya** — on the same span and method. Of the seven states swept, four beat
-persistence; **Tripura** (−10 pts), **Nagaland** (−8 pts) and **Dadra & Nagar Haveli / Daman &
-Diu** (marginal +1 pt, and its point forecast slipped just outside its own prediction band) are
-not served. Sikkim is a useful illustration of why the baseline matters: its 6.41% MAPE is the
-fleet's highest, but on a ~95 MW grid where "tomorrow = today" misses by 12.7%, that is still a
-49% improvement.
+On holidays the error for tomorrow is 4.66% (copying: 7.49%).
 
-## How they are trained
+**Tomorrow's peak, by state.** Better than copying in all 32:
 
-`scripts/train_state.py <state> [--resolution hourly | --source psp]` runs the **same
-leak-free pipeline as Delhi** (reusing `src/features/*`):
+| State | Model | Copy latest day | Days better | 90% range held |
+|:--|--:|--:|--:|--:|
+| Goa | **2.34%** | 4.46% | 237 of 356 | 93% |
+| Dadra & Nagar Haveli and Daman & Diu | **2.40%** | 3.78% | 223 of 351 | 89% |
+| Maharashtra | **2.62%** | 3.88% | 230 of 356 | 87% |
+| Madhya Pradesh | **2.74%** | 3.31% | 197 of 343 | 89% |
+| Tamil Nadu | **2.84%** | 6.25% | 241 of 356 | 94% |
+| Kerala | **2.87%** | 4.91% | 233 of 354 | 86% |
+| Uttarakhand | **2.98%** | 5.69% | 250 of 356 | 90% |
+| Puducherry | **3.02%** | 5.69% | 229 of 356 | 90% |
+| Chhattisgarh | **3.09%** | 4.25% | 216 of 354 | 86% |
+| Meghalaya | **3.12%** | 4.79% | 236 of 356 | 94% |
+| Himachal Pradesh | **3.16%** | 6.15% | 242 of 343 | 88% |
+| Rajasthan | **3.18%** | 4.15% | 207 of 356 | 90% |
+| Gujarat | **3.24%** | 5.24% | 240 of 356 | 90% |
+| Jammu & Kashmir | **3.26%** | 4.25% | 218 of 351 | 88% |
+| Andhra Pradesh | **3.31%** | 4.12% | 205 of 356 | 87% |
+| West Bengal | **3.40%** | 5.89% | 240 of 356 | 88% |
+| Bihar | **3.51%** | 4.76% | 203 of 356 | 87% |
+| Jharkhand | **3.57%** | 4.63% | 212 of 356 | 91% |
+| Assam | **3.63%** | 6.41% | 243 of 356 | 89% |
+| Karnataka | **3.66%** | 5.90% | 222 of 356 | 91% |
+| Uttar Pradesh | **3.80%** | 5.14% | 214 of 343 | 89% |
+| Telangana | **3.82%** | 5.08% | 218 of 356 | 91% |
+| Odisha | **3.99%** | 5.07% | 208 of 356 | 90% |
+| Arunachal Pradesh | **4.26%** | 5.88% | 228 of 356 | 90% |
+| Haryana | **4.27%** | 7.61% | 239 of 356 | 88% |
+| Nagaland | **4.28%** | 6.04% | 217 of 354 | 89% |
+| Chandigarh | **4.57%** | 8.56% | 260 of 354 | 88% |
+| Mizoram | **5.16%** | 8.61% | 247 of 356 | 90% |
+| Manipur | **5.23%** | 5.97% | 204 of 356 | 85% |
+| Tripura | **5.42%** | 7.62% | 222 of 356 | 86% |
+| Punjab | **5.76%** | 7.51% | 207 of 356 | 90% |
+| Sikkim | **7.26%** | 12.50% | 245 of 356 | 85% |
 
-- **Features** — lags, diffs and rolling stats ending strictly at **t−1**; cyclical +
-  Fourier seasonality; calendar/holiday/festival flags; Open-Meteo weather at one
-  load-centre city per state (`STATE_COORDS`). Daily models use the day's mean weather
-  (precipitation summed).
-- **Champion/challenger** — LightGBM vs XGBoost under **walk-forward CV, 12 folds** (daily:
-  365-day min train / 30-day val; hourly: 720h / 168h; 15-min: 672-step val).
-- **Baseline** — persistence (`y[t−1]`), scored on the *same* validation rows. A model is
-  served only if its CV MAPE beats it.
+**Tomorrow, hour by hour:**
 
-Two tracks:
+| | Model | Copy latest day | Days better | 90% range held | Tested from |
+|:--|--:|--:|--:|--:|:--|
+| All-India | **2.46%** | 3.36% | 184 of 267 | 92% | 2026-01-02 |
+| Karnataka | **3.79%** | 5.36% | 231 of 319 | 88% | 2026-01-04 |
+| Bihar | **4.74%** | 6.09% | 53 of 89 | 96% | 2026-08-28 |
+| Himachal Pradesh | **3.59%** | 6.47% | 240 of 295 | 89% | 2026-01-04 |
 
-| Track | Target | Source table |
-|---|---|---|
-| sub-daily (`--resolution 15min/hourly`) | mean demand (MW) | `state_demand` (SLDC scrapers / history backfills) |
-| daily (`--source psp`) | day's **peak demand met** (MW) | `state_psp_daily` (Grid-India NLDC PSP) |
+How it was measured: the last year is split into four periods, each forecast by a model trained only on
+earlier data. Forecasts use what is known on the evening before: figures up to the day before that, since
+Grid-India reports a day late, and the weather forecast issued at the time. "Copy latest day" repeats the
+latest known figure.
 
-`scripts/retrain_all.py` is the single source of truth for *how* each model is trained
-(source, span, and the flags below) and drives the weekly retrain.
+## Why the earlier models were replaced
 
-## Two per-state experiments
+Until December 2026, 24 separate models covered 24 grids, with advertised errors of 0.3% to 6%. Those were
+scores for the *next* step (15 minutes, an hour or a day) with everything before it known. Served whole days
+ahead, on days after their training data:
 
-**`--no-lag365` (Odisha).** The daily lag set includes `y[t−365]`, which costs each series its
-first year to lag warm-up. On short, drift-heavy PSP series this yearly lag can add more noise
-than signal. Dropping it (the yearly signal survives in `fourier_365` + month/day-of-year
-cyclicals) and recovering ~a year of training rows flipped **Odisha** from losing to
-persistence to beating it (3.98% vs 4.12%). It did **not** rescue the other four daily losers
-(Madhya Pradesh, Gujarat, Telangana, Rajasthan), which stay unserved.
+| | Earlier models | Copy latest day | One model |
+|:--|--:|--:|--:|
+| Daily peak, 20 states, 5 Nov to 24 Dec 2026 | 4.90% | 5.55% | **3.18%** |
 
-**`--event-effect` (Punjab).** Beyond the binary `is_festival` flag, this adds
-`expected_event_effect_pct` — the **signed, learned magnitude** of each festival's demand
-impact, estimated causally (expanding window, strictly-prior occurrences) from the state's own
-daily-peak series, so it's leak-free in CV and computed identically at serve time. An ablation
-across 12 states found it clearly helps only **Punjab** (+0.18 pts, 4.72→4.54%; it learns e.g.
-Diwali ≈ −10%, Holi ≈ −7% peak demand) — elsewhere the effect is within fold noise or slightly
-negative (it hurts Odisha), so it's applied to Punjab alone.
+- The earlier daily models also gave no forecast at all on about 7% of days, and their 90% ranges held 81%
+  of the time.
+- For whole days, the sub-daily ones were no better than copying: All-India 3.44% against 3.29% (advertised
+  0.28%), Bihar 6.20% against 4.30%, Karnataka 6.36% against 6.64%, Himachal Pradesh 7.02% against 7.15%.
+- Live forecasts for Haryana, Kerala and ten other states ran without weather, because the list of places
+  existed twice and one copy was out of date.
+- Three states and the national series were trained on figures stored a day late (see below).
 
-## Serving
+## How it works
 
-`GET /api/v1/states/{code}/forecast` runs the recursive engine
-(`src/forecasting/future.py::forecast_state_future`) over a state's champion model: the
-state's own history + load-centre weather, non-chained lags with a seasonal-naive fallback so
-sub-daily forecasts keep real diurnal shape, and a data-driven sanity clamp. The `/states`
-dashboard view renders a model card per resolution plus the day-ahead forecast chart.
+**Daily peaks** (`src/features/state_daily.py`, `src/models/state_daily_model.py`):
+
+- It predicts the change from the latest known peak, so knowing nothing it repeats that peak.
+- All states are learned together. Each has about 2,000 days of its own, too few to learn heat, weekends and
+  festivals well; together there are 65,000.
+- Inputs: recent peaks and the same step in earlier weeks, last year's level, weekday, the state's holidays,
+  and weather at its main centre of demand (`WEATHER_POINTS` in `src/data/scrapers/states.py`).
+- Holidays are the state's own (Pongal, Onam, Bihu, ...). For each, the model gets what it did to that state's
+  demand in other years (`src/features/holiday_effects.py`).
+
+**Hours** (`models/states/<state>/hourly`): the Delhi model and code, trained on the state's own readings.
+
+**Serving:** `GET /api/v1/states/{code}/forecast` gives the week's daily peaks from tomorrow, and with
+`?resolution=hourly` tomorrow by the hour. It refuses if the latest figure is more than a week old (hours:
+4 days) or the weather forecast can't be had.
+
+## Retraining
+
+```bash
+python scripts/retrain_all.py            # Delhi, all states' peaks, and the hourly states
+python scripts/train_state_daily.py      # only the daily peaks
+python scripts/train_state_hourly.py karnataka
+```
+
+Each repeats its test and saves the model only if it beats copying. Weather is kept in `data/state_weather/`.
+The first run takes about an hour to fetch it, later ones a few minutes.
+
+## Data it depends on
+
+- **Daily figures** (`state_psp_daily`): Grid-India's daily report, read from the file itself every night. Any
+  day of the last 90 that lacks a state is read again.
+- **Days were off by one.** energymap.in, which lists the reports, labels spreadsheet figures with the day the
+  report came out. Until December 2026 the collector stored them like that: every state from 4 December, Uttar
+  Pradesh, Madhya Pradesh and Himachal Pradesh for 287 days before, and most of the national series since May
+  2025. A database filled before then needs `python scripts/fix_state_daily_dates.py --apply` once.
+- **Hourly readings** (`state_demand`): Bihar's own feed, Karnataka's daily load curve, Himachal Pradesh's
+  monthly tables, and the national sheet in Grid-India's report. Bihar has a gap from September 2025 to August
+  2026, so it could only be tested after it.
+- Punjab, Uttar Pradesh, Gujarat, Chhattisgarh and Maharashtra only show the current value, so their hours have
+  gaps whenever the collector is off. They need more history before an hourly model makes sense.

@@ -6,15 +6,14 @@ Guidance for Claude Code / AI assistants working in this repository.
 
 Gridalytics forecasts electricity demand for **India's power grid, state by state**, at
 **5-minute, hourly, and daily** resolutions. It began with the **Delhi** grid and now maps all
-**36 states/UTs** (`src/data/scrapers/states.py`), onboarding each as its data comes online —
-models are trained for **Delhi** (all 3 resolutions) and **Karnataka** (hourly) so far. FastAPI
-backend, Next.js 14 dashboard (incl. a `/states` state-wise view), and an automated pipeline:
-per-state SLDC scrapers (`state_sldc.py`) + a Grid-India daily-PSP fallback for every state
-(`state_fallback.py`) + Open-Meteo weather/AQI + Indian holidays. Demand lands in long-format
+**36 states/UTs** (`src/data/scrapers/states.py`): Delhi has its own hourly model, one model
+forecasts the daily peak of the other 32 states with data, and Karnataka, Bihar, Himachal Pradesh
+and All-India also have hourly models. FastAPI backend, Next.js 14 dashboard (incl. a `/states`
+view), and an automated pipeline: per-state SLDC scrapers (`state_sldc.py`) + Grid-India's daily
+report for every state (`state_fallback.py`) + Open-Meteo weather/AQI + Indian holidays. Demand lands in long-format
 `state_demand` (+`state_demand_discom`) / `state_psp_daily` tables; Delhi keeps its wide
-`demand_5min`. Models are chosen by **champion/challenger walk-forward cross-validation**
-(lowest MAPE), leak-free — diff/rolling target features end at t-1. New states: get data
-(`scripts/collect_states.py`), then `scripts/train_state.py <state>`.
+`demand_5min`. **Served models are judged on whole days forecast in advance, against copying the
+latest day**, never on next-step CV scores (docs/state_models.md, docs/day_ahead_model.md).
 
 ## Key Commands
 
@@ -27,6 +26,10 @@ python -m src.training.train hourly        # or: daily / 5min
 
 # Backtest + train the served Delhi model (docs/day_ahead_model.md)
 python scripts/train_day_ahead.py --jobs 2
+
+# Backtest + train every state's daily peak, and the hourly states (docs/state_models.md)
+python scripts/train_state_daily.py --jobs 2
+python scripts/train_state_hourly.py
 
 # Run the API
 uvicorn src.api.main:app --reload --port 8000
@@ -62,10 +65,11 @@ python -m pytest tests/ -v
   `day_ahead_model.py` is the served Delhi model (hourly; 5-minute and daily are read
   off it in `src/forecasting/day_ahead.py`). It takes features from
   `src/features/day_ahead.py`, not the pipeline, and is kept out of the ensemble.
+  `state_daily_model.py` serves every state's daily peak, on `src/features/state_daily.py`.
 - `src/evaluation/` — `cross_validation.py` (walk-forward CV), `metrics.py`.
 - `src/forecasting/` — `future.py` (recursive day-ahead engine; supports `overrides=`
   what-if and `as_of=` leakage-free backtest), `day_ahead.py` (Delhi; `future.py`
-  hands over to it), `tracker.py` (predicted vs actual),
+  hands over to it), `state_daily.py` + `state_hourly.py` (states), `tracker.py` (predicted vs actual),
   `event_effects.py` (learned event-effect estimator).
 - `src/training/` — `train.py` (orchestrator + champion pick; `extra_models=` adds
   classical challengers), `registry.py` (MLflow), `hyperopt.py` (Optuna).
@@ -95,13 +99,15 @@ python -m pytest tests/ -v
   tree models are inflated until these are shifted to end at t−1 (see
   `docs/classical_models.md`).
 - **Dates:** source dates are DD-MM-YYYY — always parse with `dayfirst=True`. PSP reports
-  are labelled by report date (= previous day's demand). `scripts/fix_date_integrity.py`
+  are labelled by report date (= previous day's demand). energymap.in labels spreadsheet figures a
+  day late (`report_day()` in `state_fallback.py`). `scripts/fix_date_integrity.py`
   repairs a DB migrated before this was handled (dry run by default).
 
 ## Documentation
 
 - `docs/event_aware_forecasting.md` — event-effect layer design + measured results.
 - `docs/day_ahead_model.md` — the served Delhi model: design, backtest, retraining.
+- `docs/state_models.md` — every state's forecast: results, how it works, retraining.
 - `docs/classical_models.md` — SARIMAX/ARIMA (full exogenous features) + NeuralProphet.
 - `docs/frontend_performance.md` — frontend load/tab-switch diagnosis + fixes.
 - `docs/paper_festival_effects.md` — research-paper plan: festival demand effects, the

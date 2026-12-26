@@ -37,11 +37,13 @@ DISCOM-level breakdowns. All verified live.
 > before assuming it's dead. Gujarat was reclassified direct this way; hosts with genuinely broken TLS
 > (`erldc.in`, `sldc.rajasthan.gov.in`) still need `SLDC_INSECURE_TLS`.
 
-**Universal fallback** (`src/data/scrapers/state_fallback.py`; table `state_psp_daily`): Grid-India daily
-PSP, one row per state per day for **all** states — the source for the 29 fallback states. The table
-parser (`parse_psp_states`) is unit-verified; ⚠️ the live PDF download needs `report.grid-india.in`
-reachable (it was unreachable from the build environment — run from an Indian network, or use the
-Selenium path in `grid_india.py`). Scheduled nightly.
+**Grid-India's daily report** (`src/data/scrapers/state_fallback.py`; table `state_psp_daily`): one row per
+state per day for 33 states, plus national demand every 15 minutes (`state_demand`, `all_india`). Read
+nightly from the spreadsheets on `webcdn.grid-india.in`; their addresses come from energymap.in's API,
+whose own copy of the figures fills in when a file can't be read. `report.grid-india.in` no longer resolves.
+
+**Complete past days:** Bihar's feed, Karnataka's `loadcurve.kptcl.net` and Himachal Pradesh's `hpsldc.com`
+(15-minute demand by month, up to the last half hour) are read nightly from the first gap on.
 
 **Gujarat (now direct, snapshot):** `sldcguj.com/RealTimeUser.php` renders "Gujarat Catered" (state demand
 MW) + "Grid Frequency" in server HTML, no auth — reachable from India (the old 403 was the US node).

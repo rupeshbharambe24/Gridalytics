@@ -173,31 +173,25 @@ export const getHourlyAccuracy = (days: number = 30) =>
 export interface StateModelInfo {
   resolution: string;
   served_model?: string;
-  champion?: string;
-  champion_cv_mape?: number;
-  persistence_mape?: number;
   features?: number;
   note?: string;
-  // schema v2 — enriched model-card metadata (served.json superset)
   source?: string;
-  schema_version?: number;
-  beats_persistence?: boolean;
-  improvement_pts?: number;
-  champion_cv_rmse?: number;
-  champion_cv_r2?: number;
-  cv_folds?: number;
-  holdout_rows?: number;
-  models_cv_mape?: Record<string, number>;
-  data_rows_raw?: number;
-  data_rows_usable?: number;
+  // How it did on tomorrow's demand in a year-long test, against copying the latest known day
+  tested?: {
+    mape: number;
+    mape_copy_latest_day: number;
+    days: number;
+    days_better_than_copy_latest_day: number;
+    interval_90_coverage_pct: number;
+    from: string;
+    to: string;
+  };
   data_period_start?: string;
   data_period_end?: string;
-  data_mean_mw?: number;
-  db_source?: string[];
   weather?: boolean;
   feature_list?: string[];
-  trained_at?: string;
 }
+
 export interface StateInfo {
   code: string;
   name: string;
@@ -207,7 +201,8 @@ export interface StateInfo {
   scraper: string | null;
   discoms: string[];
   discom_level: boolean;
-  rows_stored: number;
+  rows_stored: number;            // readings within the day
+  days_stored: number;            // days with a daily figure
   has_data: boolean;
   has_model: boolean;
   model_count?: number;
@@ -234,16 +229,16 @@ export interface StateForecast {
   predicted_mw: number[];
   lower_bound_mw: number[];
   upper_bound_mw: number[];
-  served_model?: string;
-  champion_cv_mape?: number;
+  latest_data?: string;           // the newest figure the forecast is based on
+  tested?: StateModelInfo["tested"];
 }
-// Day-ahead forecast for a state (recursive engine over its trained model).
+// The week's daily peaks from tomorrow, or with resolution "hourly" tomorrow hour by hour.
 export const getStateForecast = (code: string, resolution?: string) =>
   fetcher<StateForecast>(
     `/api/v1/states/${code}/forecast${resolution ? `?resolution=${resolution}` : ""}`,
   );
 
 export const getStateDemand = (code: string, days: number = 14) =>
-  fetcher<{ code: string; name: string; latest?: string; n: number; series: { t: string; mw: number }[] }>(
+  fetcher<{ code: string; name: string; latest?: string; resolution?: string; n: number; series: { t: string; mw: number }[] }>(
     `/api/v1/states/${code}/demand?days=${days}`
   );

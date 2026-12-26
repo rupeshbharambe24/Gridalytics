@@ -15,6 +15,11 @@ import { ModelCard } from "@/components/dashboard/model-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { cn } from "@/lib/utils";
 
+const tooltipStyle = { background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 };
+const fmtMW = (v: number) => Math.round(v).toLocaleString("en-IN");
+// Compact axis labels (e.g. 18,332 -> "18k") so Y-ticks never clip the plot.
+const kMW = (v: number) => (Math.abs(v) >= 10000 ? `${Math.round(v / 1000)}k` : Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`);
+
 const REGION_ORDER = ["Northern", "Western", "Southern", "Eastern", "North-Eastern"];
 
 const TIER_BADGE: Record<string, string> = {
@@ -33,6 +38,30 @@ function fmtTime(t: string) {
   const d = new Date(t.replace(" ", "T"));
   if (isNaN(d.getTime())) return t;
   return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function fmtDay(t: string) {
+  // "2026-10-27 00:00:00" -> "Tue 27 Oct"
+  const d = new Date(t.replace(" ", "T"));
+  if (isNaN(d.getTime())) return t;
+  return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+}
+
+/** Points and axis range for a forecast chart with its 90% range. */
+function chartOf(f: StateForecast | null | undefined, code: string) {
+  if (!f?.predicted_mw?.length || f.state !== code) return null;
+  const label = f.resolution === "daily" ? fmtDay : (t: string) => t.slice(11, 16);
+  const lo = Math.min(...f.lower_bound_mw), hi = Math.max(...f.upper_bound_mw);
+  const pad = (hi - lo) * 0.1;
+  const step = hi > 5000 ? 500 : hi > 500 ? 50 : 5;
+  return {
+    pts: f.timestamps.map((t, i) => ({
+      t: label(t), pred: f.predicted_mw[i], range: [f.lower_bound_mw[i], f.upper_bound_mw[i]] as [number, number],
+    })),
+    domain: [Math.max(0, Math.floor((lo - pad) / step) * step), Math.ceil((hi + pad) / step) * step] as [number, number],
+    day: fmtDay(f.timestamps[0]),
+    latest: f.latest_data,
+  };
 }
 
 function SummaryCard({ icon: Icon, label, value, sub }: { icon: any; label: string; value: string | number; sub?: string }) {
@@ -60,6 +89,27 @@ function Panel({ className, children }: { className?: string; children: React.Re
   return <div className={cn("bg-card border border-border rounded-xl p-5", className)}>{children}</div>;
 }
 
+function ForecastChart({ data, height, dots = false }: { data: NonNullable<ReturnType<typeof chartOf>>; height: string; dots?: boolean }) {
+  return (
+    <div className={height}>
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={data.pts} margin={{ top: 4, right: 12, left: 4, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border" vertical={false} />
+          <XAxis dataKey="t" tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={dots ? 8 : 40} stroke="currentColor" className="text-muted-foreground" />
+          <YAxis tick={{ fontSize: 10 }} width={46} tickFormatter={kMW} stroke="currentColor" className="text-muted-foreground" domain={data.domain} />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            formatter={(v: any, n: any) => n === "range"
+              ? [`${fmtMW(v[0])}–${fmtMW(v[1])} MW`, "90% range"] : [`${fmtMW(Number(v))} MW`, "forecast"]}
+          />
+          <Area dataKey="range" stroke="none" fill="hsl(var(--chart-forecast))" fillOpacity={0.15} isAnimationActive={false} />
+          <Line type="monotone" dataKey="pred" stroke="hsl(var(--chart-forecast))" strokeWidth={2} dot={dots ? { r: 3 } : false} isAnimationActive={false} />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 export default function StatesPage() {
   const { data, loading } = useFetch(getStates, []);
   const [sel, setSel] = useState<string>("karnataka");
@@ -73,12 +123,15 @@ export default function StatesPage() {
   );
   const selCode = selected?.code ?? sel;
 
+  // States without readings within the day show their daily peaks instead.
+  const daysShown = selected?.rows_stored ? 14 : 90;
   const { data: demand, loading: demandLoading } = useFetch(
-    () => getStateDemand(selCode, 14),
-    [selCode],
+    () => getStateDemand(selCode, daysShown),
+    [selCode, daysShown],
   );
+  const dailyOnly = demand?.resolution === "daily";
 
-  // Full detail (all resolutions' models with metadata) for the selected state.
+  // Full detail (all models with their test results) for the selected state.
   const { data: detail } = useFetch(() => getStateDetail(selCode), [selCode]);
   const models =
     detail?.code === selCode && detail.models?.length
@@ -87,33 +140,16 @@ export default function StatesPage() {
       ? [selected.model]
       : [];
 
-  // Day-ahead forecast for the selected state (only when it has a model).
-  const { data: forecast } = useFetch<StateForecast | null>(
-    () => (selected?.has_model ? getStateForecast(selCode) : Promise.resolve(null)),
-    [selCode, selected?.has_model],
+  const hasPeaks = models.some((m) => m.resolution === "daily");
+  const hasHours = models.some((m) => m.resolution === "hourly");
+  const { data: peaks, error: peaksError } = useFetch<StateForecast | null>(
+    () => (hasPeaks ? getStateForecast(selCode, "daily") : Promise.resolve(null)), [selCode, hasPeaks],
   );
-  const fcData = useMemo(() => {
-    const f = forecast;
-    if (!f?.predicted_mw?.length || f.state !== selCode) return null;
-    const pts = f.timestamps.map((t, i) => ({
-      t: fmtTime(t),
-      pred: f.predicted_mw[i],
-      base: f.lower_bound_mw[i],
-      band: Math.max(0, f.upper_bound_mw[i] - f.lower_bound_mw[i]),
-    }));
-    const lo = Math.min(...f.lower_bound_mw);
-    const hi = Math.max(...f.upper_bound_mw);
-    const pad = (hi - lo) * 0.1 || hi * 0.05;
-    const d0 = Math.max(0, Math.floor((lo - pad) / 500) * 500);
-    const d1 = Math.ceil((hi + pad) / 500) * 500;
-    return {
-      pts,
-      domain: [d0, d1] as [number, number],
-      res: f.resolution,
-      model: f.served_model,
-      date: f.timestamps[0]?.slice(0, 10),
-    };
-  }, [forecast, selCode]);
+  const { data: hours } = useFetch<StateForecast | null>(
+    () => (hasHours ? getStateForecast(selCode, "hourly") : Promise.resolve(null)), [selCode, hasHours],
+  );
+  const week = useMemo(() => chartOf(peaks, selCode), [peaks, selCode]);
+  const tomorrow = useMemo(() => chartOf(hours, selCode), [hours, selCode]);
 
   const byRegion = useMemo(() => {
     const m: Record<string, StateInfo[]> = {};
@@ -153,15 +189,10 @@ export default function StatesPage() {
     }
     const hourly = sum.map((v, h) => ({ h: `${h}`, mw: cnt[h] ? Math.round(v / cnt[h]) : 0 }));
     const stride = Math.max(1, Math.ceil(s.length / 360));
-    const area = s.filter((_, i) => i % stride === 0).map((p) => ({ t: fmtTime(p.t), mw: p.mw }));
+    const area = s.filter((_, i) => i % stride === 0).map((p) => ({ t: dailyOnly ? fmtDay(p.t) : fmtTime(p.t), mw: p.mw }));
     return { peak, min, avg, loadFactor: peak > 0 ? (avg / peak) * 100 : 0, hourly, area };
-  }, [demand]);
+  }, [demand, dailyOnly]);
   const chartData = analysis?.area ?? [];
-  const fmtMW = (v: number) => `${Math.round(v).toLocaleString("en-IN")}`;
-  // Compact axis labels (e.g. 18,332 -> "18k") so Y-ticks never clip the plot.
-  const kMW = (v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 1000)}k` : `${Math.round(v)}`);
-
-  const tooltipStyle = { background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 };
 
   return (
     <div className="space-y-6">
@@ -169,14 +200,14 @@ export default function StatesPage() {
         eyebrow="All-India rollout"
         title="State-wise Grid"
         icon={MapPin}
-        subtitle="Every state's data source, scraper and collection status — scaling the Delhi pipeline nationwide, with a day-ahead forecast per trained model."
+        subtitle="Tomorrow's peak demand and the week ahead for every state in Grid-India's daily report, with where each state's data comes from."
       />
 
       {/* summary */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <SummaryCard icon={Layers} label="States & UTs" value={summary.total ?? 36} />
-        <SummaryCard icon={Database} label="Collecting data" value={summary.with_data ?? 0} sub="rows stored" />
-        <SummaryCard icon={Cpu} label="Models trained" value={summary.with_model ?? 0} />
+        <SummaryCard icon={Database} label="Collecting data" value={summary.with_data ?? 0} />
+        <SummaryCard icon={Cpu} label="With a forecast" value={summary.with_model ?? 0} />
         <SummaryCard icon={CheckCircle2} label="Direct scrapers" value={summary.direct ?? 0} />
         <SummaryCard icon={Activity} label="Fallback (PSP)" value={summary.fallback ?? 0} />
         <SummaryCard icon={CircleDashed} label="Deferred" value={summary.deferred ?? 0} />
@@ -211,7 +242,7 @@ export default function StatesPage() {
                       key={s.code}
                       onClick={() => setSel(s.code)}
                       aria-pressed={selCode === s.code}
-                      aria-label={`${s.name}${s.discom_level ? ", DISCOM-level" : ""}${s.has_model ? ", model trained" : s.has_data ? ", collecting data" : ""}`}
+                      aria-label={`${s.name}${s.discom_level ? ", DISCOM-level" : ""}${s.has_model ? ", forecast" : s.has_data ? ", collecting data" : ""}`}
                       className={cn(
                         "w-full flex items-center gap-2 pl-2.5 pr-2 py-1.5 rounded-lg text-left text-[13px] transition-colors",
                         selCode === s.code
@@ -244,7 +275,7 @@ export default function StatesPage() {
           <div className="border-t border-border p-3 flex flex-col gap-1.5 text-[11px] text-muted-foreground">
             <span className="flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Direct scraper</span>
             <span className="flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-sky-400/50" /> National (PSP) fallback</span>
-            <span className="flex items-center gap-2"><Cpu className="w-3 h-3 text-emerald-400" /> model trained · <span className="text-brand">◆</span> DISCOM-level</span>
+            <span className="flex items-center gap-2"><Cpu className="w-3 h-3 text-emerald-400" /> has a forecast · <span className="text-brand">◆</span> DISCOM-level</span>
           </div>
         </aside>
 
@@ -285,7 +316,7 @@ export default function StatesPage() {
                     {demand?.latest && (
                       <div className="rounded-lg bg-muted/40 border border-border px-3 py-1.5 text-right">
                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Latest reading</div>
-                        <div className="text-base font-semibold tabular-nums leading-tight">{fmtTime(demand.latest)}</div>
+                        <div className="text-base font-semibold tabular-nums leading-tight">{dailyOnly ? fmtDay(demand.latest) : fmtTime(demand.latest)}</div>
                       </div>
                     )}
                   </div>
@@ -295,52 +326,48 @@ export default function StatesPage() {
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
                 {/* ---- main column: forecast + demand charts ---- */}
                 <div className="xl:col-span-2 space-y-5 min-w-0">
-                  {/* forecast — the headline block, now with real room */}
+                  {/* the week's peaks, with tomorrow's in figures */}
                   <Panel>
                     <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-                      <SectionLabel>Day-ahead forecast{fcData?.date ? ` · ${fcData.date}` : ""}</SectionLabel>
-                      {fcData && <span className="text-[10px] text-muted-foreground font-mono">{fcData.model} · {fcData.res}</span>}
+                      <SectionLabel>Peak demand, next 7 days</SectionLabel>
+                      {week?.latest && <span className="text-[10px] text-muted-foreground">Latest figure: {fmtDay(`${week.latest} 00:00:00`)}</span>}
                     </div>
-                    {fcData ? (
-                      fcData.pts.length > 1 ? (
-                        <div className="h-64">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <ComposedChart data={fcData.pts} margin={{ top: 4, right: 8, left: 4, bottom: 0 }}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border" vertical={false} />
-                              <XAxis dataKey="t" tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={48} stroke="currentColor" className="text-muted-foreground" />
-                              <YAxis tick={{ fontSize: 10 }} width={46} tickFormatter={kMW} stroke="currentColor" className="text-muted-foreground" domain={fcData.domain} />
-                              <Tooltip
-                                contentStyle={tooltipStyle}
-                                formatter={(v: any, n: any) => [`${Number(v).toLocaleString("en-IN")} MW`, n === "pred" ? "forecast" : n]}
-                              />
-                              <Area stackId="ci" dataKey="base" stroke="none" fill="transparent" isAnimationActive={false} />
-                              <Area stackId="ci" dataKey="band" stroke="none" fill="hsl(var(--chart-forecast))" fillOpacity={0.15} isAnimationActive={false} />
-                              <Line type="monotone" dataKey="pred" stroke="hsl(var(--chart-forecast))" strokeWidth={2} dot={false} />
-                            </ComposedChart>
-                          </ResponsiveContainer>
-                        </div>
-                      ) : (
-                        <div className="bg-brand/10 border border-brand/30 rounded-lg p-5 flex items-baseline gap-3 flex-wrap">
-                          <span className="text-3xl font-semibold tabular-nums text-brand">{Math.round(fcData.pts[0].pred).toLocaleString("en-IN")}</span>
-                          <span className="text-sm text-muted-foreground">MW predicted peak</span>
+                    {week ? (
+                      <>
+                        <div className="flex items-baseline gap-3 flex-wrap mb-3">
+                          <span className="text-3xl font-semibold tabular-nums text-brand">{fmtMW(week.pts[0].pred)}</span>
+                          <span className="text-sm text-muted-foreground">MW tomorrow, {week.day}</span>
                           <span className="text-[11px] text-muted-foreground ml-auto">
-                            90% interval: {Math.round(fcData.pts[0].base).toLocaleString("en-IN")}–{Math.round(fcData.pts[0].base + fcData.pts[0].band).toLocaleString("en-IN")} MW
+                            90% range: {fmtMW(week.pts[0].range[0])}–{fmtMW(week.pts[0].range[1])} MW
                           </span>
                         </div>
-                      )
+                        <ForecastChart data={week} height="h-52" dots />
+                      </>
                     ) : (
-                      <div className="h-64 flex items-center justify-center text-center text-sm text-muted-foreground bg-muted/20 border border-border rounded-lg">
-                        No day-ahead forecast — this grid has no served model yet.
+                      <div className="h-52 flex items-center justify-center text-center text-sm text-muted-foreground bg-muted/20 border border-border rounded-lg px-6">
+                        {selCode === "delhi" ? "Delhi has its own page: see Forecast."
+                          : peaksError ? "No forecast right now: this state's latest figure is too old, or the weather forecast can't be reached."
+                          : hasPeaks ? "Loading…" : "No forecast: Grid-India's daily report doesn't cover this territory."}
                       </div>
                     )}
                   </Panel>
 
+                  {tomorrow && (
+                    <Panel>
+                      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+                        <SectionLabel>Tomorrow, hour by hour · {tomorrow.day}</SectionLabel>
+                        {tomorrow.latest && <span className="text-[10px] text-muted-foreground">Latest reading: {fmtTime(tomorrow.latest)}</span>}
+                      </div>
+                      <ForecastChart data={tomorrow} height="h-64" />
+                    </Panel>
+                  )}
+
                   {/* recent demand + load profile side by side */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                  <div className={cn("grid grid-cols-1 gap-5", !dailyOnly && "sm:grid-cols-2")}>
                     <Panel>
                       <div className="flex items-center justify-between mb-2">
-                        <SectionLabel>Recent demand</SectionLabel>
-                        {demand?.latest && <span className="text-[10px] text-muted-foreground font-mono">→ {fmtTime(demand.latest)}</span>}
+                        <SectionLabel>{dailyOnly ? "Daily peaks, last 90 days" : "Recent demand"}</SectionLabel>
+                        {demand?.latest && !dailyOnly && <span className="text-[10px] text-muted-foreground font-mono">→ {fmtTime(demand.latest)}</span>}
                       </div>
                       <div className="h-40">
                         {demandLoading ? (
@@ -370,7 +397,7 @@ export default function StatesPage() {
                       </div>
                     </Panel>
 
-                    <Panel>
+                    {!dailyOnly && <Panel>
                       <SectionLabel>Load profile — avg by hour</SectionLabel>
                       <div className="h-40 mt-2">
                         {analysis ? (
@@ -390,17 +417,18 @@ export default function StatesPage() {
                           <div className="h-full flex items-center justify-center text-xs text-muted-foreground">No series yet.</div>
                         )}
                       </div>
-                    </Panel>
+                    </Panel>}
                   </div>
                 </div>
 
                 {/* ---- side column: stats, source, models ---- */}
                 <div className="space-y-5 min-w-0">
                   <Panel>
-                    <SectionLabel>Last 14 days</SectionLabel>
+                    <SectionLabel>Last {daysShown} days</SectionLabel>
                     {analysis ? (
-                      <div className="grid grid-cols-3 gap-2 mt-3">
-                        {([["Peak", `${fmtMW(analysis.peak)}`], ["Average", `${fmtMW(analysis.avg)}`], ["Load factor", `${analysis.loadFactor.toFixed(0)}%`]] as const).map(([l, v]) => (
+                      <div className={cn("grid gap-2 mt-3", dailyOnly ? "grid-cols-2" : "grid-cols-3")}>
+                        {([["Peak", fmtMW(analysis.peak)], [dailyOnly ? "Average peak" : "Average", fmtMW(analysis.avg)],
+                          ...(dailyOnly ? [] : [["Load factor", `${analysis.loadFactor.toFixed(0)}%`]])] as [string, string][]).map(([l, v]) => (
                           <div key={l} className="bg-muted/30 border border-border rounded-lg p-2.5">
                             <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{l}</div>
                             <div className="text-base font-semibold tabular-nums leading-tight mt-0.5">{v}</div>
@@ -426,13 +454,9 @@ export default function StatesPage() {
                     <div className="space-y-2 mt-3">
                       {models.length ? (
                         models.map((mdl, i) => <ModelCard key={mdl.resolution} m={mdl} delay={i * 0.05} />)
-                      ) : selected.has_data ? (
-                        <div className="text-xs text-muted-foreground bg-muted/30 border border-border rounded-lg p-3">
-                          Collecting data — no model trained yet. Run <span className="font-mono">train_state.py {selected.code}</span>.
-                        </div>
                       ) : (
                         <div className="text-xs text-muted-foreground bg-muted/30 border border-border rounded-lg p-3">
-                          No data collected yet{selected.tier === "deferred" ? " (source access-gated)." : selected.tier === "fallback" ? " — covered by the Grid-India PSP fallback once it runs." : "."}
+                          No model: there is no regular data for this territory yet.
                         </div>
                       )}
                     </div>

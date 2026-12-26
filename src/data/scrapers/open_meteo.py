@@ -58,16 +58,17 @@ def is_forecast(timestamp: datetime, fetched_at_utc: datetime | None) -> bool:
 
 
 class OpenMeteoScraper(BaseScraper):
-    """Scrapes hourly weather data from Open-Meteo API (free, no key)."""
+    """Scrapes hourly weather data from Open-Meteo API (free, no key). For Delhi unless given another place."""
 
-    def __init__(self):
+    def __init__(self, place: tuple[float, float] = (settings.DELHI_LAT, settings.DELHI_LON)):
         super().__init__(name="open_meteo", max_retries=3, retry_delay=2.0)
+        self.lat, self.lon = place
 
     def scrape(self, start_date: date, end_date: date) -> pd.DataFrame:
         """Fetch historical hourly weather data."""
         params = {
-            "latitude": settings.DELHI_LAT,
-            "longitude": settings.DELHI_LON,
+            "latitude": self.lat,
+            "longitude": self.lon,
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
             "hourly": ",".join(HOURLY_PARAMS),
@@ -100,13 +101,14 @@ class OpenMeteoScraper(BaseScraper):
 
         return df
 
-    def scrape_forecast(self, days: int = 7) -> pd.DataFrame:
-        """Fetch weather forecast for the next N days."""
+    def scrape_forecast(self, days: int = 7, past_days: int = 0) -> pd.DataFrame:
+        """Fetch weather forecast for the next N days, and what was forecast for the last few."""
         params = {
-            "latitude": settings.DELHI_LAT,
-            "longitude": settings.DELHI_LON,
+            "latitude": self.lat,
+            "longitude": self.lon,
             "hourly": ",".join(HOURLY_PARAMS),
             "forecast_days": days,
+            "past_days": past_days,
             "timezone": "Asia/Kolkata",
         }
 
@@ -151,8 +153,8 @@ class OpenMeteoScraper(BaseScraper):
         months = []
         for month in pd.period_range(start, end, freq="M"):
             body = self._retry_request(fetch, {
-                "latitude": settings.DELHI_LAT,
-                "longitude": settings.DELHI_LON,
+                "latitude": self.lat,
+                "longitude": self.lon,
                 "start_date": max(month.start_time.date(), start).isoformat(),
                 "end_date": min(month.end_time.date(), end).isoformat(),
                 "hourly": ",".join(f"{n}_previous_day{d}" for d in lead_days for n in names),

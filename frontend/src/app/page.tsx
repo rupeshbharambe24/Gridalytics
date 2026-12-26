@@ -87,12 +87,11 @@ function HeroVisual() {
   );
 }
 
-// Headline metrics — the real, documented fleet numbers (docs/state_models.md,
-// leak-free CV in the data-integrity audit). Static so the landing loads fast
-// and renders correctly even when the API is not running.
+// From models/states_daily/meta.json and models/hourly/day_ahead/meta.json; see
+// docs/state_models.md. Static so the landing loads fast and works without the API.
 const METRICS = [
-  { value: "24", label: "Production models", sub: "national + state grids" },
-  { value: "36", label: "States & UTs mapped", sub: "SLDC + Grid-India fallback" },
+  { value: "33", label: "States with a forecast", sub: "daily peak, a week ahead" },
+  { value: "3.74%", label: "Average error", sub: "tomorrow's peak; copying: 5.76%" },
   { value: "3", label: "Resolutions", sub: "5-min · hourly · daily" },
   { value: "89.2%", label: "Within the 90% range", sub: "Delhi, tomorrow, by the hour" },
 ];
@@ -111,8 +110,8 @@ const FEATURES = [
     body: "Whole days forecast in advance, each hour with a 90% range that held 89.2% of the time in a year-long test.",
   },
   {
-    icon: Map, href: "/states", title: "All-India state fleet",
-    body: "36 states and UTs mapped, 24 grids with trained models — each with its own data source, scraper tier and live collection status.",
+    icon: Map, href: "/states", title: "Every state",
+    body: "Tomorrow's peak and the week ahead for every state in Grid-India's daily report, aware of each state's own festivals and weather.",
   },
   {
     icon: FlaskConical, href: "/what-if", title: "What-if scenarios",
@@ -120,7 +119,7 @@ const FEATURES = [
   },
   {
     icon: BarChart3, href: "/models", title: "Model performance",
-    body: "Champion/challenger walk-forward cross-validation over LightGBM and XGBoost — every served model earns its place by lowest MAPE.",
+    body: "Every model is tested on whole days it never saw, against simply copying the latest day. The results are here, state by state.",
   },
   {
     icon: Target, href: "/accuracy", title: "Accuracy tracking",
@@ -133,9 +132,9 @@ const FEATURES = [
 ];
 
 const PIPELINE = [
-  { icon: Database, title: "Collect", body: "Per-state SLDC scrapers + a Grid-India daily-PSP fallback, Open-Meteo weather/AQI and the Indian holiday calendar." },
+  { icon: Database, title: "Collect", body: "State load dispatch centres, Grid-India's daily report, Open-Meteo weather and each state's holiday calendar." },
   { icon: Layers, title: "Engineer", body: "~93 leak-free features — temporal, weather, calendar and rolling stats that end strictly at t−1, so nothing leaks the target." },
-  { icon: Cpu, title: "Select", body: "Champion/challenger walk-forward CV picks the lowest-MAPE model per state and resolution, with classical challengers for a sanity floor." },
+  { icon: Cpu, title: "Select", body: "A year of forecasts is replayed with models trained only on earlier data. A model is saved only if it beats copying the latest day." },
   { icon: Gauge, title: "Serve", body: "FastAPI serves day-ahead forecasts with calibrated intervals; models hot-reload without a restart as new grids come online." },
 ];
 
@@ -217,7 +216,7 @@ export default function LandingPage() {
                 href="/states"
                 className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-semibold hover:bg-accent transition-colors"
               >
-                <Map className="w-4 h-4" /> Explore the state fleet
+                <Map className="w-4 h-4" /> Explore the states
               </Link>
               <a
                 href={SHOWCASE} target="_blank" rel="noopener noreferrer"

@@ -49,6 +49,8 @@ Two silent-failure layers hid it:
   4031, 0.93% MAPE).
 
 ### State XGBoost models are fine
+*These models were replaced in December 2026; see [state_models.md](state_models.md).*
+
 Audited 2026-11-24: of the 24 state models, three serve XGBoost (all_india/15min,
 himachal_pradesh/15min, karnataka/hourly). All three load cleanly and forecast
 correctly — they were saved *with* the `_estimator_type` field by the state
