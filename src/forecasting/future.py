@@ -37,7 +37,8 @@ from sqlalchemy import func
 from src.data.db.models import (
     DemandRecord, StateDemandRecord, StatePSPDaily, WeatherRecord, HolidayRecord,
 )
-from src.data.scrapers.open_meteo import OpenMeteoScraper
+from src.forecasting.day_ahead import forecast_days
+from src.data.scrapers.open_meteo import COLUMNS as WEATHER_COLUMNS, OpenMeteoScraper
 from src.features.temporal import LAG_CONFIGS
 from src.features.rolling import WINDOW_CONFIGS
 
@@ -92,50 +93,42 @@ def _get_history_at_resolution(
 
 
 def _get_weather_for_range(session: Session, start: date, end: date) -> pd.DataFrame:
-    """Return weather in [start, end] as a DataFrame indexed by hour.
+    """Return weather for every hour in [start, end], indexed by hour.
 
-    Order of preference: DB rows → Open-Meteo forecast API → climatology.
+    Hours the database does not have are filled from the Open-Meteo forecast
+    API, then from climatology.
     """
-    weather_records = (
+    records = (
         session.query(WeatherRecord)
         .filter(WeatherRecord.timestamp >= datetime.combine(start, datetime.min.time()))
         .filter(WeatherRecord.timestamp <= datetime.combine(end, datetime.max.time()))
         .order_by(WeatherRecord.timestamp)
         .all()
     )
-
-    if weather_records:
-        df = pd.DataFrame([{
-            "timestamp": r.timestamp,
-            "temperature_2m": r.temperature_2m,
-            "relative_humidity_2m": r.relative_humidity_2m,
-            "dew_point_2m": r.dew_point_2m,
-            "precipitation_mm": r.precipitation_mm,
-            "cloud_cover_pct": r.cloud_cover_pct,
-            "wind_speed_10m": r.wind_speed_10m,
-            "shortwave_radiation": r.shortwave_radiation,
-        } for r in weather_records])
-        df = df.set_index("timestamp")
-        if not df.empty:
-            return df
+    df = pd.DataFrame(
+        [[getattr(r, c) for c in WEATHER_COLUMNS] for r in records],
+        columns=WEATHER_COLUMNS, index=pd.DatetimeIndex([r.timestamp for r in records]),
+        dtype=float,
+    )
+    hours = pd.date_range(start, datetime.combine(end, datetime.max.time()), freq="h")
 
     days_ahead = (end - date.today()).days + 1
-    if 0 < days_ahead <= 16:
+    if not hours.isin(df.index).all() and 0 < days_ahead <= 16:
         try:
-            scraper = OpenMeteoScraper()
-            fdf = scraper.scrape_forecast(days=min(days_ahead, 16))
+            fdf = OpenMeteoScraper().scrape_forecast(days=days_ahead)
             if not fdf.empty:
-                fdf = fdf.set_index("timestamp")
-                mask = (fdf.index.date >= start) & (fdf.index.date <= end)
-                sliced = fdf[mask]
-                if not sliced.empty:
-                    logger.info(f"Weather: got {len(sliced)} rows from Open-Meteo forecast")
-                    return sliced
+                fdf = fdf.set_index("timestamp")[WEATHER_COLUMNS].astype(float)
+                df = df.combine_first(fdf[fdf.index.isin(hours)])
+                logger.info("Weather: filled missing hours from the Open-Meteo forecast")
         except Exception as e:
             logger.warning(f"Open-Meteo forecast failed: {e}")
 
-    logger.info(f"Weather: falling back to climatology for {start} → {end}")
-    return _build_climatology(session, start, end)
+    if not hours.isin(df.index).all():
+        logger.info(f"Weather: filling missing hours from climatology for {start} → {end}")
+        climatology = _build_climatology(session, start, end)
+        if not climatology.empty:
+            df = df.combine_first(climatology)
+    return df
 
 
 def _build_climatology(session: Session, start: date, end: date) -> pd.DataFrame:
@@ -261,6 +254,33 @@ def _event_effect_for_date(
         return 0.0
 
 
+def reject_collapsed(
+    predictions: list[float], recent: pd.Series, model, resolution: str, target_date: date
+) -> None:
+    """Raise if a day's forecast is what a corrupt model produces.
+
+    The [500, 12000] MW clip keeps a healthy forecast inside Delhi's physical
+    envelope, but it also silently FLOORS a broken model's ~0 output to 500.
+    That once stored a flat 500 MW day (actual ~4000) as if it were a real
+    forecast — a corrupt XGBoost reload whose learned base_score was lost.
+    A day whose peak sits below the recent observed demand floor, or that
+    spends most of its steps pinned to the clip floor, is not a forecast; it
+    is a dead model. Fail loudly so the caller records nothing rather than a
+    plausible-looking lie.
+    """
+    recent_floor = float(recent.min()) if not recent.empty else 500.0
+    n_floored = sum(1 for p in predictions if p <= 500.0)
+    day_peak = max(predictions) if predictions else 0.0
+    if day_peak < recent_floor or n_floored > 0.4 * max(1, len(predictions)):
+        raise ValueError(
+            f"{getattr(model, 'name', 'model')} produced a collapsed {resolution} "
+            f"forecast for {target_date}: peak={day_peak:.0f} MW, "
+            f"{n_floored}/{len(predictions)} steps at the floor, recent "
+            f"observed demand floor={recent_floor:.0f} MW — model likely corrupt; "
+            f"refusing to emit it."
+        )
+
+
 def forecast_future(
     resolution: str,
     target_date: date,
@@ -277,6 +297,9 @@ def forecast_future(
     leave it None (use everything available).
     """
     logger.info(f"Future forecast: {resolution} for {target_date}")
+
+    if getattr(model, "name", None) == "day_ahead":
+        return forecast_days(model, session, [target_date], overrides, as_of)[target_date]
 
     if not hasattr(model, "feature_names") or not model.feature_names:
         raise ValueError("Model does not expose feature_names")
@@ -367,27 +390,7 @@ def forecast_future(
         all_lower.append(round(lo, 1))
         all_upper.append(round(hi, 1))
 
-    # ── corruption / collapse guard ──────────────────────────────────────
-    # The per-step clip above keeps a healthy forecast inside Delhi's physical
-    # envelope, but it also silently FLOORS a broken model's ~0 output to 500.
-    # That once stored a flat 500 MW day (actual ~4000) as if it were a real
-    # forecast — a corrupt XGBoost reload whose learned base_score was lost.
-    # A day whose peak sits below the recent observed demand floor, or that
-    # spends most of its steps pinned to the clip floor, is not a forecast; it
-    # is a dead model. Fail loudly so the caller records nothing rather than a
-    # plausible-looking lie.
-    recent = history.tail(max(1, 7 * len(timestamps)))
-    recent_floor = float(recent.min()) if not recent.empty else 500.0
-    n_floored = sum(1 for p in all_predictions if p <= 500.0)
-    day_peak = max(all_predictions) if all_predictions else 0.0
-    if day_peak < recent_floor or n_floored > 0.4 * max(1, len(all_predictions)):
-        raise ValueError(
-            f"{getattr(model, 'name', 'model')} produced a collapsed {resolution} "
-            f"forecast for {target_date}: peak={day_peak:.0f} MW, "
-            f"{n_floored}/{len(all_predictions)} steps at the floor, recent "
-            f"observed demand floor={recent_floor:.0f} MW — model likely corrupt; "
-            f"refusing to emit it."
-        )
+    reject_collapsed(all_predictions, history.tail(max(1, 7 * len(timestamps))), model, resolution, target_date)
 
     return {
         "timestamps": [str(t) for t in timestamps],

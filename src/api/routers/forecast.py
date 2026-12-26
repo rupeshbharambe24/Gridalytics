@@ -19,6 +19,7 @@ from src.data.db.models import DemandRecord
 from src.features.pipeline import FeaturePipeline
 from src.api.model_registry import get_model, get_available_models
 from src.api.schemas import ForecastResponse, WhatIfRequest
+from src.forecasting.day_ahead import forecast_days
 from src.forecasting.future import forecast_future
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,37 @@ def _get_last_data_date(db: Session) -> date | None:
     """Get the last date we have demand data for."""
     latest = db.query(func.max(DemandRecord.timestamp)).scalar()
     return latest.date() if latest else None
+
+
+def _day_ahead_response(
+    model, db: Session, days: list[date], last_data: date | None, overrides: dict | None = None,
+) -> ForecastResponse:
+    """Days with demand data show what was forecast before they began; later days use all data."""
+    past = [d for d in days if last_data is not None and d <= last_data]
+    future = [d for d in days if d not in past]
+    results = {}
+    try:
+        if past:
+            results |= forecast_days(model, db, past, overrides, evening_before=True)
+        if future:
+            results |= forecast_days(model, db, future, overrides)
+    except Exception as e:
+        logger.error(f"Day-ahead forecast failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Forecast generation failed: {str(e)}")
+
+    def joined(key):
+        return [v for d in days for v in results[d][key]]
+
+    return ForecastResponse(
+        timestamps=joined("timestamps"),
+        predicted_mw=joined("predicted_mw"),
+        lower_bound_mw=joined("lower_bound_mw"),
+        upper_bound_mw=joined("upper_bound_mw"),
+        model_name=model.name,
+        resolution="hourly",
+        metadata={"date": str(days[0]), "mode": "future" if future else "historical",
+                  "n_points": 24 * len(days)},
+    )
 
 
 def _build_forecast(
@@ -50,6 +82,9 @@ def _build_forecast(
 
     last_data = _get_last_data_date(db)
     is_future = last_data is None or dt > last_data
+
+    if model.name == "day_ahead":
+        return _day_ahead_response(model, db, [dt], last_data, overrides)
 
     if is_future:
         # Use future forecasting engine (recursive prediction)
@@ -146,6 +181,14 @@ def get_forecast_range(
     # Limit range to 90 days to prevent very long requests
     if (end_dt - start_dt).days > 90:
         raise HTTPException(status_code=400, detail="Date range cannot exceed 90 days")
+
+    if model_obj.name == "day_ahead":
+        days = [start_dt + timedelta(days=i) for i in range((end_dt - start_dt).days + 1)]
+        if not days:
+            raise HTTPException(status_code=404, detail="No forecast data for the range")
+        resp = _day_ahead_response(model_obj, db, days, _get_last_data_date(db))
+        resp.metadata = {"start": start, "end": end, "n_points": len(resp.timestamps)}
+        return resp
 
     # Collect forecasts day by day
     all_ts, all_pred, all_lo, all_hi = [], [], [], []

@@ -12,12 +12,13 @@ from sqlalchemy import func
 from src.data.db.session import get_db
 from src.data.db.models import DemandRecord, WeatherRecord, PredictionLog, PredictionLogHourly, WeatherForecastLog
 from src.data.loaders import load_demand, load_weather
+from src.data.scrapers.open_meteo import IST_OFFSET
 from src.api.schemas import (
     LiveDashboardResponse, SummaryStatsResponse,
     HeatmapResponse, AnomalyResponse, AnomalyItem,
     ModelPerformanceResponse,
 )
-from src.api.model_registry import get_available_models
+from src.api.model_registry import get_available_models, get_model
 from src.evaluation.metrics import classify_delhi_season
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,13 @@ def get_live_dashboard(db: Session = Depends(get_db)):
     """Get latest demand reading, weather, and quick forecast."""
     # Latest demand
     latest = db.query(DemandRecord).order_by(DemandRecord.timestamp.desc()).first()
-    latest_weather = db.query(WeatherRecord).order_by(WeatherRecord.timestamp.desc()).first()
+    # The table also holds the coming week's forecast, so stop at the current hour (IST).
+    latest_weather = (
+        db.query(WeatherRecord)
+        .filter(WeatherRecord.timestamp <= datetime.utcnow() + IST_OFFSET)
+        .order_by(WeatherRecord.timestamp.desc())
+        .first()
+    )
 
     # Today's stats
     today = date.today()
@@ -74,7 +81,6 @@ def get_live_dashboard(db: Session = Depends(get_db)):
     forecast_1h_lo = None
     forecast_1h_hi = None
     try:
-        from src.api.model_registry import get_model
         from src.forecasting.future import forecast_future
 
         model = get_model("hourly")
@@ -240,6 +246,7 @@ def get_model_performance(db: Session = Depends(get_db)):
     from pathlib import Path
 
     available = get_available_models()
+    champion = get_model("hourly")
 
     # Read actual model metadata from disk
     all_models = []
@@ -283,7 +290,7 @@ def get_model_performance(db: Session = Depends(get_db)):
 
     return {
         "champion": {
-            "name": "xgboost" if "hourly_xgboost" in available else "lightgbm",
+            "name": champion.name if champion else "none",
             "hourly_mape": rolling_mape,
             "tracked_days": tracked_days,
         },

@@ -25,6 +25,9 @@ pip install -r requirements.txt            # or: pip install -e .
 # Train (champion/challenger over LightGBM + XGBoost; add classical challengers)
 python -m src.training.train hourly        # or: daily / 5min
 
+# Backtest + train the served hourly Delhi model (docs/day_ahead_model.md)
+python scripts/train_day_ahead.py --jobs 2
+
 # Run the API
 uvicorn src.api.main:app --reload --port 8000
 
@@ -56,9 +59,12 @@ python -m pytest tests/ -v
 - `src/models/` — `base.py` (`BaseForecaster` interface) + `lightgbm_model.py`,
   `xgboost_model.py`, `sarimax_model.py` (SARIMAX **and** ARIMA), `neuralprophet_model.py`,
   `lstm_model.py`, `ensemble.py`.
+  `day_ahead_model.py` is the served hourly Delhi model. It takes features from
+  `src/features/day_ahead.py`, not the pipeline, and is kept out of the ensemble.
 - `src/evaluation/` — `cross_validation.py` (walk-forward CV), `metrics.py`.
 - `src/forecasting/` — `future.py` (recursive day-ahead engine; supports `overrides=`
-  what-if and `as_of=` leakage-free backtest), `tracker.py` (predicted vs actual),
+  what-if and `as_of=` leakage-free backtest), `day_ahead.py` (hourly Delhi; `future.py`
+  hands over to it), `tracker.py` (predicted vs actual),
   `event_effects.py` (learned event-effect estimator).
 - `src/training/` — `train.py` (orchestrator + champion pick; `extra_models=` adds
   classical challengers), `registry.py` (MLflow), `hyperopt.py` (Optuna).
@@ -94,6 +100,7 @@ python -m pytest tests/ -v
 ## Documentation
 
 - `docs/event_aware_forecasting.md` — event-effect layer design + measured results.
+- `docs/day_ahead_model.md` — the served hourly Delhi model: design, backtest, retraining.
 - `docs/classical_models.md` — SARIMAX/ARIMA (full exogenous features) + NeuralProphet.
 - `docs/frontend_performance.md` — frontend load/tab-switch diagnosis + fixes.
 - `docs/paper_festival_effects.md` — research-paper plan: festival demand effects, the
