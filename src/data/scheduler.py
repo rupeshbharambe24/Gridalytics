@@ -10,8 +10,9 @@ Usage:
 
 import sys
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
+from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -37,26 +38,41 @@ logger = logging.getLogger("scheduler")
 
 PSP_LOOKBACK_DAYS = 4       # always re-read: reports arrive 1-2 days late
 PSP_MAX_CATCHUP_DAYS = 90   # cap on how far a run reaches back after downtime
+GAP_DAYS = 14               # how far back to look for days with missing readings
+DELHI_FULL_DAY = 282        # of 288 readings; a complete day usually has 286-288
+BIHAR_FULL_DAY = 90         # its feed has 100 or more a day, at uneven times
+
+
+def short_days(session, column, full_day: int, *where) -> list[date]:
+    """Past days within GAP_DAYS that have fewer than `full_day` readings."""
+    today = date.today()
+    since = datetime.combine(today - timedelta(days=GAP_DAYS), datetime.min.time())
+    rows = session.query(func.date(column), func.count()).filter(
+        column >= since, *where).group_by(func.date(column))
+    readings = {str(day): n for day, n in rows}
+    days = [today - timedelta(days=i) for i in range(GAP_DAYS, 0, -1)]
+    return [d for d in days if readings.get(d.isoformat(), 0) < full_day]
 
 
 def scrape_demand_latest():
-    """Scrape the last 2 days of demand data from SLDC.
+    """Scrape Delhi demand for today, yesterday and any recent day with gaps.
 
-    We scrape 2 days to catch any data that was missing on the previous run
-    (SLDC sometimes publishes data with a delay). The upsert logic
-    handles duplicates automatically.
+    Yesterday is always read again because SLDC sometimes publishes late. The
+    gaps come from this PC being asleep or offline, or the site being down.
     """
     logger.info("Starting demand scrape job")
     scraper = SLDCScraper()
-    end = date.today()
-    start = end - timedelta(days=1)
-
-    try:
-        with get_session() as session:
-            count = scraper.run(start, end, session)
-            logger.info(f"Demand scrape complete: {count} new rows")
-    except Exception as e:
-        logger.error(f"Demand scrape failed: {e}")
+    today = date.today()
+    with get_session() as session:
+        gaps = short_days(session, DemandRecord.timestamp, DELHI_FULL_DAY)
+    count = 0
+    for day in sorted({*gaps, today - timedelta(days=1), today}):
+        try:
+            with get_session() as session:
+                count += scraper.run(day, day, session)
+        except Exception as e:
+            logger.error(f"Demand scrape failed for {day}: {e}")
+    logger.info(f"Demand scrape complete: {count} new rows")
 
 
 def scrape_states_latest(days_back: int = 0):
@@ -81,8 +97,12 @@ def scrape_states_latest(days_back: int = 0):
 
 
 def scrape_states_backfill():
-    """Nightly backfill of the last 3 days for history-capable states (Bihar)."""
-    scrape_states_latest(days_back=3)
+    """Re-read history-capable states (Bihar): 3 days, or back to the first gap."""
+    with get_session() as session:
+        gaps = short_days(session, StateDemandRecord.timestamp, BIHAR_FULL_DAY,
+                          StateDemandRecord.state_code == "bihar")
+    first = min(gaps, default=date.today())
+    scrape_states_latest(days_back=max(3, (date.today() - first).days))
 
 
 def scrape_state_psp_latest():
@@ -170,8 +190,14 @@ def update_holidays():
 
 
 def run_prediction_tracker():
-    """Daily job: predict tomorrow, fill yesterday's actuals, check drift."""
+    """Daily job: predict tomorrow, fill in past actuals, check drift.
+
+    Fetches demand and the weather forecast first: they are otherwise hours old,
+    or days old when the PC has been asleep.
+    """
     logger.info("Running prediction tracker")
+    scrape_demand_latest()
+    scrape_weather_forecast()
     try:
         from src.api.model_registry import load_models
         from src.forecasting.tracker import daily_prediction_job
@@ -240,7 +266,12 @@ def run_all_once():
 def start_scheduler():
     """Start the continuous scheduler."""
     create_tables()
-    scheduler = BlockingScheduler()
+    # A PC that was asleep wakes with jobs hours overdue. Run each of them once,
+    # however late, and one at a time because SQLite takes a single writer.
+    scheduler = BlockingScheduler(
+        executors={"default": ThreadPoolExecutor(1)},
+        job_defaults={"misfire_grace_time": None, "coalesce": True},
+    )
 
     # Demand: every 6 hours
     scheduler.add_job(
@@ -248,7 +279,6 @@ def start_scheduler():
         IntervalTrigger(hours=settings.SCRAPE_INTERVAL_HOURS),
         id="demand_scrape",
         name="SLDC Demand Scrape",
-        misfire_grace_time=3600,
     )
 
     # Multi-state demand snapshot poll: every 15 min (Punjab/UP are live
@@ -259,16 +289,14 @@ def start_scheduler():
         IntervalTrigger(minutes=15),
         id="states_snapshot",
         name="Multi-State Demand Snapshot",
-        misfire_grace_time=900,
     )
 
-    # Multi-state backfill: nightly, last 3 days for history-capable states (Bihar).
+    # Multi-state backfill: nightly, for history-capable states (Bihar).
     scheduler.add_job(
         scrape_states_backfill,
         CronTrigger(hour=1, minute=15),
         id="states_backfill",
         name="Multi-State Demand Backfill",
-        misfire_grace_time=3600,
     )
 
     # Universal fallback: per-state daily PSP (energymap mirror), covers all states.
@@ -278,7 +306,6 @@ def start_scheduler():
         CronTrigger(hour="4,12,20", minute=30),
         id="state_psp_fallback",
         name="State PSP Fallback (all-India daily)",
-        misfire_grace_time=7200,
     )
 
     # Weather archive: daily at 2 AM
@@ -287,7 +314,6 @@ def start_scheduler():
         CronTrigger(hour=2, minute=0),
         id="weather_archive",
         name="Weather Archive Backfill",
-        misfire_grace_time=3600,
     )
 
     # Weather forecast: every 6 hours
@@ -296,7 +322,6 @@ def start_scheduler():
         IntervalTrigger(hours=6),
         id="weather_forecast",
         name="Weather Forecast Fetch",
-        misfire_grace_time=3600,
     )
 
     # AQI: daily at 3 AM
@@ -305,7 +330,6 @@ def start_scheduler():
         CronTrigger(hour=3, minute=0),
         id="aqi_scrape",
         name="AQI Daily Scrape",
-        misfire_grace_time=3600,
     )
 
     # Holidays: weekly on Sunday
@@ -314,7 +338,6 @@ def start_scheduler():
         CronTrigger(day_of_week="sun", hour=3, minute=30),
         id="holidays",
         name="Holiday Calendar Update",
-        misfire_grace_time=86400,
     )
 
     # Prediction tracker: daily at 23:00 (predict tomorrow, fill yesterday's actuals)
@@ -323,7 +346,6 @@ def start_scheduler():
         CronTrigger(hour=23, minute=0),
         id="prediction_tracker",
         name="Prediction Tracker (predict + evaluate)",
-        misfire_grace_time=3600,
     )
 
     # Status log: every hour
@@ -342,7 +364,7 @@ def start_scheduler():
 
     # Run scrapers immediately on startup
     scrape_demand_latest()
-    scrape_states_latest()
+    scrape_states_backfill()   # polls every state too
     scrape_state_psp_latest()
     scrape_weather_latest()
     scrape_weather_forecast()
