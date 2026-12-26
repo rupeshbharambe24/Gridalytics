@@ -12,6 +12,8 @@ the same hour of day. Predicting nothing but the base is "copy yesterday".
 import numpy as np
 import pandas as pd
 
+from src.features.holiday_effects import expected_effects, named_holidays, typical_effect
+
 WEATHER = {
     "temp": "temperature_2m", "humidity": "relative_humidity_2m", "dew": "dew_point_2m",
     "cloud": "cloud_cover_pct", "wind": "wind_speed_10m", "solar": "shortwave_radiation",
@@ -24,6 +26,7 @@ def build_features(
     holidays: pd.DataFrame,
     targets: pd.DatetimeIndex,
     origins: pd.DatetimeIndex,
+    effects: pd.DataFrame | None = None,
     is_holiday: bool | None = None,
     target_weather: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
@@ -33,7 +36,9 @@ def build_features(
         demand: hourly mean demand (MW); missing hours may be absent.
         weather: hourly weather with weather_hourly column names, covering
             the history and, as a forecast, the targets.
-        holidays: date, type and category columns, as from load_holidays().
+        holidays: date, name, type and category columns, as from load_holidays().
+        effects: what holidays did in the past, from past_effects(). Must not
+            include anything from after the origins.
         is_holiday: force the target day on or off as a holiday (what-if).
         target_weather: weather to use at the target instead of `weather`.
             Backtests pass the forecast that was available at the time.
@@ -103,6 +108,23 @@ def build_features(
         f[f"is_{name}"] = np.full(len(t), float(is_holiday)) if forced else at(flag, t)
         f[f"base_{name}"] = at(flag, base)
         f[f"week_{name}"] = at(flag, week)
+
+    # What the holiday did in other years, there and on the days compared with.
+    named = named_holidays(holidays)["date"]
+    expected = np.zeros(n)
+    if effects is not None:
+        table = expected_effects(effects, holidays)
+        row = table.index.get_indexer(day)
+        expected = np.where(row >= 0, table.to_numpy()[row, grid.hour], 0.0) if len(table) else expected
+    f["effect"] = at(expected, t)
+    if is_holiday is False:
+        f["effect"] = np.zeros(len(t))
+    elif is_holiday and effects is not None:
+        f["effect"] = np.where(targets.normalize().isin(named), f["effect"], typical_effect(effects)[targets.hour])
+    f["effect_base"], f["effect_week"] = at(expected, base), at(expected, week)
+    f["effect_change"] = f["effect"] - f["effect_base"]
+    for name, days in (("yesterday", -1), ("tomorrow", 1)):
+        f[f"holiday_{name}"] = (targets.normalize() + pd.Timedelta(days=days)).isin(named)
 
     past = weather.reindex(grid)
     future = past if target_weather is None else target_weather.reindex(grid)

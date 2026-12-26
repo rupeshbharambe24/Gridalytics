@@ -27,6 +27,7 @@ from src.data.db.session import get_session
 from src.data.loaders import load_holidays, load_weather
 from src.data.scrapers.open_meteo import OpenMeteoScraper
 from src.features.day_ahead import build_features
+from src.features.holiday_effects import past_effects
 from src.forecasting.day_ahead import five_minute_curve, hourly_means, load_readings
 from src.models.day_ahead_model import PEAK_BANDS, DayAheadForecaster
 
@@ -41,7 +42,7 @@ DAY = pd.Timedelta(days=1)
 HOUR = pd.Timedelta(hours=1)
 
 
-def training_set(demand, weather, holidays, until: pd.Timestamp, per_hour: int = 2, seed: int = 0):
+def training_set(demand, weather, holidays, until: pd.Timestamp, effects=None, per_hour: int = 2, seed: int = 0):
     """Every known hour before `until`, each seen from a few random origins.
 
     Most origins are within two days, the rest up to eight. Returns (X, y, weight).
@@ -53,18 +54,18 @@ def training_set(demand, weather, holidays, until: pd.Timestamp, per_hour: int =
     ahead = np.where(near, rng.integers(1, 49, len(targets)), rng.integers(49, 193, len(targets)))
     origins = targets - pd.to_timedelta(ahead, unit="h")
     known = origins.isin(demand.index)
-    X = build_features(demand, weather, holidays, targets[known], origins[known])
+    X = build_features(demand, weather, holidays, targets[known], origins[known], effects)
     X = X[X["base_mw"].notna()]
     age = (until - X.index) / DAY
     return X, demand[X.index].to_numpy(), 0.5 ** (np.asarray(age) / HALF_LIFE_DAYS)
 
 
-def evaluation_set(demand, weather, holidays, days, lead_days: int, forecast: pd.DataFrame):
+def evaluation_set(demand, weather, holidays, days, lead_days: int, forecast: pd.DataFrame, effects=None):
     """Whole days forecast at 23:00, `lead_days` evenings earlier. Returns (X, actual)."""
     targets = pd.DatetimeIndex(np.concatenate([pd.date_range(d, periods=24, freq="h").values for d in days]))
     origins = targets.normalize() - (lead_days - 1) * DAY - 2 * HOUR
     known = origins.isin(demand.index) & targets.isin(demand.index)
-    X = build_features(demand, weather, holidays, targets[known], origins[known], target_weather=forecast)
+    X = build_features(demand, weather, holidays, targets[known], origins[known], effects, target_weather=forecast)
     X = X[X["base_mw"].notna()]
     return X, demand[X.index]
 
@@ -72,11 +73,13 @@ def evaluation_set(demand, weather, holidays, days, lead_days: int, forecast: pd
 def _run_fold(fold, demand, weather, holidays, forecasts, params, rounds):
     start, end = fold
     model = DayAheadForecaster(params=params, rounds=rounds)
-    X, y, weight = training_set(demand, weather, holidays, start)
+    model.holiday_effects = past_effects(demand[demand.index < start], holidays)
+    X, y, weight = training_set(demand, weather, holidays, start, model.holiday_effects)
     model.fit(X, y, sample_weight=weight)
     parts = []
     for lead, forecast in forecasts.items():
-        X, actual = evaluation_set(demand, weather, holidays, pd.date_range(start, end - DAY), lead, forecast)
+        X, actual = evaluation_set(demand, weather, holidays, pd.date_range(start, end - DAY), lead, forecast,
+                                   model.holiday_effects)
         hours = X.index
         parts.append(pd.DataFrame({
             "fold": str(start.date()), "lead_days": lead, "hours_ahead": X["hours_ahead"],
@@ -246,7 +249,8 @@ def train_day_ahead(backtest_days: int = 356, jobs: int = 1, path: Path = MODEL_
         results.to_csv(results_path)
 
     model = DayAheadForecaster()
-    X, y, weight = training_set(demand, weather, holidays, last_day)
+    model.holiday_effects = past_effects(demand[demand.index < last_day], holidays)
+    X, y, weight = training_set(demand, weather, holidays, last_day, model.holiday_effects)
     model.fit(X, y, sample_weight=weight)
     model.band_offsets = widths
     factor = peak_factor(demand[:edges[0] - HOUR], peaks)

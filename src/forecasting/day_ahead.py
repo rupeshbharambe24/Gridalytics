@@ -142,9 +142,9 @@ def forecast_days(
     weather = _apply_what_if(weather, targets, overrides or {})
     holidays = load_holidays(session)
     if holidays.empty:
-        holidays = pd.DataFrame(columns=["date", "type", "category"])
+        holidays = pd.DataFrame(columns=["date", "name", "type", "category"])
     forced = None if not overrides or "is_holiday" not in overrides else bool(overrides["is_holiday"])
-    X = build_features(demand, weather, holidays, targets, origins, is_holiday=forced)
+    X = build_features(demand, weather, holidays, targets, origins, model.holiday_effects, is_holiday=forced)
     if X["base_mw"].isna().any():
         raise ValueError("Recent demand history has gaps too large to forecast from")
 

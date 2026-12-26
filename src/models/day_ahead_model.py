@@ -7,6 +7,8 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from src.features.holiday_effects import HOURS, past_effects
+
 from .base import BaseForecaster
 
 DEFAULT_PARAMS = {
@@ -38,6 +40,7 @@ class DayAheadForecaster(BaseForecaster):
     """
 
     FILES = {"point": "model.txt", "lower": "model_lower.txt", "upper": "model_upper.txt"}
+    EFFECTS_FILE = "holiday_effects.csv"
     OBJECTIVES = {
         "point": {"objective": "regression_l1"},
         "lower": {"objective": "quantile", "alpha": 0.05},
@@ -54,6 +57,8 @@ class DayAheadForecaster(BaseForecaster):
         self.peak_factor = 1.0    # highest 5-minute reading / highest hourly mean
         self.peak_widths = [0.0] * (len(PEAK_BANDS) + 1)
         self.metrics: dict = {}
+        # What past holidays did to demand; build_features() needs it to forecast.
+        self.holiday_effects = past_effects(pd.Series(dtype=float), pd.DataFrame())
 
     def fit(self, X_train, y_train, X_val=None, y_val=None, sample_weight=None) -> dict:
         self.feature_names = list(X_train.columns)
@@ -123,6 +128,7 @@ class DayAheadForecaster(BaseForecaster):
             "params": self.params, "rounds": self.rounds, "band_offsets": self.band_offsets,
             "peak_factor": self.peak_factor, "peak_widths": self.peak_widths, "metrics": self.metrics,
         }
+        self.holiday_effects.round(5).to_csv(path / self.EFFECTS_FILE, index=False, lineterminator="\n")
         (path / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     @classmethod
@@ -135,6 +141,8 @@ class DayAheadForecaster(BaseForecaster):
         model.peak_factor, model.peak_widths = meta["peak_factor"], meta["peak_widths"]
         model.metrics = meta["metrics"]
         model.boosters = {p: lgb.Booster(model_file=str(path / f)) for p, f in cls.FILES.items()}
+        effects = pd.read_csv(path / cls.EFFECTS_FILE, parse_dates=["date"])
+        model.holiday_effects = effects.rename(columns={str(h): h for h in HOURS})
         model.is_fitted = True
         return model
 
