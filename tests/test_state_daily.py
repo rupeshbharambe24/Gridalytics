@@ -123,7 +123,7 @@ class Reply:
         self.status_code, self.content, self._items = status, content, items
 
     def json(self):
-        return {"items": self._items}
+        return {"items": self._items, "retData": self._items}
 
 
 @pytest.fixture
@@ -146,8 +146,26 @@ def grid(monkeypatch):
         return {"MOP_E": state_sheet(reported), "TimeSeries": national_sheet(reported)}
 
     monkeypatch.setattr(state_fallback.requests, "get", get)
+    monkeypatch.setattr(state_fallback.requests, "post", lambda url, **kwargs: Reply(status=404))
     monkeypatch.setattr(state_fallback, "_sheets", sheets)
     return reports
+
+
+@pytest.fixture
+def listing(grid, monkeypatch):
+    """Grid-India's own list of reports, by financial year. The mirror has none of these."""
+    years, asked = {}, []
+
+    def post(url, json, **kwargs):
+        asked.append(json["_fileDate"])
+        files = years.get(json["_fileDate"], [])
+        return Reply([{"Id": i, "Title_": f"{d:%d.%m.%y}_NLDC_PSP", "FilePath": f"files/grdw/2026/12/{d:%d.%m.%y}_NLDC_PSP_{n}"}
+                      for i, d, n in files])
+
+    monkeypatch.setattr(state_fallback.requests, "post", post)
+    monkeypatch.setattr(EnergymapPSPScraper, "API", "https://mirror.invalid")
+    years["asked"] = asked
+    return years
 
 
 class TestOfficialScraper:
@@ -173,6 +191,30 @@ class TestOfficialScraper:
         rows = session.query(StateDemandRecord).filter_by(state_code="all_india").order_by(StateDemandRecord.timestamp).all()
         assert len(rows) == 96
         assert (rows[0].demand_mw, rows[0].frequency_hz, rows[0].source) == (167871.0, 50.01, "nldc_psp")
+
+    def test_a_report_the_mirror_does_not_have_yet_is_read(self, session, grid, listing, monkeypatch):
+        """The mirror lists a report about a day after Grid-India publishes it."""
+        grid[self.DAY] = True
+        # newest first, as the site gives them; the PDF and the earlier upload are not used
+        listing["2026-27"] = [(9, self.DAY, "274.xls"), (8, self.DAY, "532.pdf"), (5, self.DAY, "999.xls")]
+        get = state_fallback.requests.get
+        monkeypatch.setattr(state_fallback.requests, "get", lambda url, **kwargs: Reply([])
+                            if url == EnergymapPSPScraper.API else get(url, **kwargs))
+        scraper = NLDCReportScraper()
+        assert scraper.run(self.DAY, self.DAY, session) == 5 + 96 + 1
+        assert scraper.days_read == {self.DAY}
+
+    def test_the_list_is_fetched_once_per_financial_year(self, session, grid, listing):
+        days = [date(2026, 3, 30), date(2026, 3, 31), date(2026, 4, 1)]
+        for d in days:
+            grid[d] = True
+        listing["2025-26"] = [(1, days[0], "274.xls")]
+        listing["2026-27"] = [(2, days[1], "274.xls"), (3, days[2], "274.xls")]   # published on 1 April
+        scraper = NLDCReportScraper()
+        for d in days:
+            scraper._url(d)
+        assert all(scraper._url(d) for d in days)
+        assert sorted(listing["asked"]) == ["2025-26", "2026-27"]
 
     def test_an_unreadable_report_is_not_counted_as_read(self, session, grid):
         grid[self.DAY] = False

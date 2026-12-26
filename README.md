@@ -53,7 +53,7 @@ the other 32 from one model trained on all of them. Average error for tomorrow, 
 | Rajasthan, daily peak | 3.18% | 4.15% |
 | Karnataka, daily peak | 3.66% | 5.90% |
 | All-India, hour by hour | 2.46% | 3.36% |
-| Karnataka, hour by hour | 3.79% | 5.36% |
+| Karnataka, hour by hour | 4.15% | 6.26% |
 | Bihar, hour by hour | 4.74% | 6.09% |
 | Himachal Pradesh, hour by hour | 3.59% | 6.47% |
 

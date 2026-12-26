@@ -39,11 +39,18 @@ DISCOM-level breakdowns. All verified live.
 
 **Grid-India's daily report** (`src/data/scrapers/state_fallback.py`; table `state_psp_daily`): one row per
 state per day for 33 states, plus national demand every 15 minutes (`state_demand`, `all_india`). Read
-nightly from the spreadsheets on `webcdn.grid-india.in`; their addresses come from energymap.in's API,
-whose own copy of the figures fills in when a file can't be read. `report.grid-india.in` no longer resolves.
+three times a day from the spreadsheets on `webcdn.grid-india.in`. Their addresses come from Grid-India's own
+list (`POST webapi.grid-india.in/api/v1/file`), which has each report by about 2 pm on the next day.
+energymap.in lists them a day later and leaves some out, so it is only the reserve; its own copy of the
+figures fills in when a file can't be read. `report.grid-india.in` no longer resolves.
 
 **Complete past days:** Bihar's feed, Karnataka's `loadcurve.kptcl.net` and Himachal Pradesh's `hpsldc.com`
-(15-minute demand by month, up to the last half hour) are read nightly from the first gap on.
+(15-minute demand by month, up to the last half hour) are read nightly from the first gap on. Bihar and
+Himachal Pradesh are also read every 15 minutes; Karnataka's curve only comes out the next day.
+
+**Karnataka's live page** (`kptclsldc.in`) stopped updating on 1 December 2026: its clock runs, but it shows an
+old demand figure (about 16,480 MW), no frequency and zeros. The collector ignores it in that state. Even when
+it works it is 5-6% away from the load curve, so forecasts and charts use only the curve (`OFFICIAL_SOURCE`).
 
 **Gujarat (now direct, snapshot):** `sldcguj.com/RealTimeUser.php` renders "Gujarat Catered" (state demand
 MW) + "Grid Frequency" in server HTML, no auth — reachable from India (the old 403 was the US node).

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from src.data.db.models import StateDemandRecord
 from src.data.scrapers.holidays import state_holidays
+from src.data.scrapers.state_sldc import OFFICIAL_SOURCE
 from src.features.day_ahead import build_features
 from src.forecasting.state_daily import live_weather
 
@@ -18,6 +19,8 @@ def load_hours(session: Session, state: str, start: datetime | None = None, befo
     """Hourly mean demand (MW)."""
     q = session.query(StateDemandRecord.timestamp, StateDemandRecord.demand_mw).filter(
         StateDemandRecord.state_code == state, StateDemandRecord.demand_mw > 0)
+    if state in OFFICIAL_SOURCE:
+        q = q.filter(StateDemandRecord.source == OFFICIAL_SOURCE[state])
     if start is not None:
         q = q.filter(StateDemandRecord.timestamp >= start)
     if before is not None:

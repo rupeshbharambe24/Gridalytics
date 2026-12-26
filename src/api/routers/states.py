@@ -16,6 +16,7 @@ from sqlalchemy import func
 
 from src.data.db.session import get_db
 from src.data.db.models import StateDemandRecord, StatePSPDaily, DemandRecord
+from src.data.scrapers.state_sldc import OFFICIAL_SOURCE
 from src.data.scrapers.states import INDIAN_STATES, STATES_BY_CODE
 from src.forecasting.state_daily import forecast_peaks
 from src.forecasting.state_hourly import forecast_hours
@@ -194,14 +195,15 @@ def state_demand(code: str,
              .filter(DemandRecord.timestamp >= cutoff)
              .order_by(DemandRecord.timestamp.asc()).all())
     else:
-        latest = (db.query(func.max(StateDemandRecord.timestamp))
-                  .filter(StateDemandRecord.state_code == code).scalar())
+        stored = [StateDemandRecord.state_code == code]
+        if code in OFFICIAL_SOURCE:
+            stored.append(StateDemandRecord.source == OFFICIAL_SOURCE[code])
+        latest = db.query(func.max(StateDemandRecord.timestamp)).filter(*stored).scalar()
         if latest is None:
             return _daily_peaks(db, st, days)
         cutoff = latest - timedelta(days=days)
         q = (db.query(StateDemandRecord.timestamp, StateDemandRecord.demand_mw)
-             .filter(StateDemandRecord.state_code == code,
-                     StateDemandRecord.timestamp >= cutoff)
+             .filter(*stored, StateDemandRecord.timestamp >= cutoff)
              .order_by(StateDemandRecord.timestamp.asc()).all())
 
     series = [{"t": str(t), "mw": round(float(v), 1)} for t, v in q if v is not None]
