@@ -12,6 +12,11 @@ the official files once that host is reachable again.
 Usage:
   python scripts/collect_psp.py --start 2021-01-01 --end 2026-10-29
   python scripts/collect_psp.py --start 2025-01-01            # end defaults to yesterday
+  python scripts/collect_psp.py --start 2026-10-01 --reports  # read the reports themselves
+
+--reports downloads each day's official report (about 0.3 MB and 2 seconds a day).
+That adds the states energymap leaves out and national demand every 15 minutes
+(state_demand, 'all_india'), which the reports have since November 2024.
 
 Re-running is idempotent (refreshes only energymap rows, by state+date).
 """
@@ -26,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.data.db.session import get_session, create_tables
 from src.data.db.models import StatePSPDaily
-from src.data.scrapers.state_fallback import EnergymapPSPScraper
+from src.data.scrapers.state_fallback import EnergymapPSPScraper, NLDCReportScraper
 from sqlalchemy import func
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -42,14 +47,21 @@ def main():
     ap.add_argument("--start", type=_d, required=True, help="start date YYYY-MM-DD")
     ap.add_argument("--end", type=_d, default=date.today() - timedelta(days=1),
                     help="end date YYYY-MM-DD (default: yesterday)")
+    ap.add_argument("--reports", action="store_true", help="read the official reports, not energymap's copy")
     args = ap.parse_args()
 
     create_tables()
-    scraper = EnergymapPSPScraper()
-    logger.info(f"PSP backfill {args.start} .. {args.end} (all states, via energymap)")
-    with get_session() as session:
-        count = scraper.run(args.start, args.end, session)
-    logger.info(f"Inserted {count} new PSP rows.")
+    logger.info(f"PSP backfill {args.start} .. {args.end} (all states)")
+    if args.reports:
+        scraper, count = NLDCReportScraper(), 0
+        for i in range((args.end - args.start).days + 1):
+            day = args.start + timedelta(days=i)
+            with get_session() as session:
+                count += scraper.run(day, day, session)
+    else:
+        with get_session() as session:
+            count = EnergymapPSPScraper().run(args.start, args.end, session)
+    logger.info(f"Inserted {count} new rows.")
 
     with get_session() as session:
         rows = (session.query(StatePSPDaily.state_code, func.count(StatePSPDaily.id))

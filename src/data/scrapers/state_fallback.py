@@ -30,7 +30,7 @@ import pandas as pd
 import requests
 from sqlalchemy.orm import Session
 
-from src.data.db.models import StatePSPDaily
+from src.data.db.models import StateDemandRecord, StatePSPDaily
 from .base import BaseScraper
 from .states import INDIAN_STATES
 
@@ -615,23 +615,36 @@ def _energymap_code(slug: str) -> str:
     return _ENERGYMAP_SPECIAL.get(slug, slug.replace("-", "_"))
 
 
+def report_day(label: str, url: str | None) -> date:
+    """The day a mirror row's figures are for.
+
+    Rows read from a PDF are labelled with that day. Since May 2025 most rows read
+    from a spreadsheet are labelled with the day the report came out, one later,
+    while the file is named after the day it covers. Matched by file name, both
+    forms give the same peak for every state and day.
+    """
+    day = datetime.strptime(label, "%Y-%m-%d").date()
+    named = re.search(r"/(\d{2}\.\d{2}\.\d{2})(?:_|%20)[^/]*\.xls$", url or "", re.IGNORECASE)
+    try:
+        return datetime.strptime(named[1], "%d.%m.%y").date() if named else day
+    except ValueError:
+        return day
+
+
 def energymap_psp_rows(items: list[dict], state_code: str) -> list[dict]:
     """Collapse energymap posoco-psp items for one state to one row per date.
 
-    Each date can carry two source rows: a PDF-sourced ``peak_demand_mw`` and an
-    XLS-sourced ``peak_demand_met_mw``. Validated against the official NLDC PSP
-    files (webcdn.grid-india.in, Section C "Max Demand Met during the day"), the
-    PDF ``peak_demand_mw`` is the authoritative daily peak — the XLS
-    ``peak_demand_met_mw`` is differently dated and disagrees for several states
-    (e.g. Andhra 7965 vs 10125). So prefer ``peak_demand_mw``; fall back to
-    ``peak_demand_met_mw`` only when no PDF value exists. Energy = max energy_met.
+    A day can carry two source rows: a PDF-sourced ``peak_demand_mw`` and an
+    XLS-sourced ``peak_demand_met_mw``. They agree once each is given its own day
+    (see report_day). The PDF peaks stop on 3 December 2026.
     """
     by_date: dict = {}
     for it in items:
-        ds = it.get("date")
-        if not ds:
+        try:
+            day = report_day(it.get("date") or "", it.get("source_url"))
+        except ValueError:
             continue
-        cur = by_date.setdefault(ds, {"mw": None, "met": None, "energy": None})
+        cur = by_date.setdefault(day, {"mw": None, "met": None, "energy": None})
         for key, field in (("mw", "peak_demand_mw"), ("met", "peak_demand_met_mw")):
             v = it.get(field)
             if v is not None:
@@ -640,13 +653,9 @@ def energymap_psp_rows(items: list[dict], state_code: str) -> list[dict]:
         if e is not None:
             cur["energy"] = e if cur["energy"] is None else max(cur["energy"], e)
     rows = []
-    for ds, v in by_date.items():
-        peak = v["mw"] if v["mw"] is not None else v["met"]  # prefer official PDF value
+    for d, v in by_date.items():
+        peak = v["mw"] if v["mw"] is not None else v["met"]
         if peak is None:
-            continue
-        try:
-            d = datetime.strptime(ds, "%Y-%m-%d").date()
-        except ValueError:
             continue
         rows.append({"state_code": state_code, "date": d,
                      "peak_demand_met_mw": float(peak),
@@ -682,9 +691,9 @@ class EnergymapPSPScraper(BaseScraper):
             self.logger.warning(f"energymap roster failed: {e}")
         return []
 
-    def scrape(self, start_date: date, end_date: date) -> pd.DataFrame:
-        days = min(self.MAX_DAYS, (date.today() - start_date).days + 2)
-        rows: list[dict] = []
+    def history(self, days: int = MAX_DAYS) -> dict[str, list[dict]]:
+        """The source's rows for the last `days` days, by state code."""
+        out = {}
         for slug in self._slugs():
             code = _energymap_code(slug)
             if self._only and code not in self._only:
@@ -696,13 +705,16 @@ class EnergymapPSPScraper(BaseScraper):
                 if r.status_code != 200:
                     self.logger.warning(f"energymap {slug}: HTTP {r.status_code}")
                     continue
-                for row in energymap_psp_rows(r.json().get("items", []), code):
-                    if start_date <= row["date"] <= end_date:
-                        rows.append(row)
+                out[code] = r.json().get("items", [])
             except Exception as e:
                 self.logger.warning(f"energymap {slug}: {e}")
             time.sleep(0.3)
-        return pd.DataFrame(rows)
+        return out
+
+    def scrape(self, start_date: date, end_date: date) -> pd.DataFrame:
+        history = self.history(min(self.MAX_DAYS, (date.today() - start_date).days + 2))
+        return pd.DataFrame([row for code, items in history.items() for row in energymap_psp_rows(items, code)
+                             if start_date <= row["date"] <= end_date])
 
     def validate(self, df):
         return _psp_validate(df)
@@ -721,6 +733,8 @@ class EnergymapPSPScraper(BaseScraper):
             exists = session.query(StatePSPDaily).filter(
                 StatePSPDaily.state_code == row["state_code"],
                 StatePSPDaily.date == row["date"]).first()
+            if exists and exists.source == "nldc_psp":
+                continue  # read from the official report itself
             if exists:
                 exists.peak_demand_met_mw = row["peak_demand_met_mw"]
                 if row.get("energy_met_mu") is not None:
@@ -732,5 +746,144 @@ class EnergymapPSPScraper(BaseScraper):
                     peak_demand_met_mw=row["peak_demand_met_mw"],
                     energy_met_mu=row.get("energy_met_mu"), source="energymap_posoco"))
                 count += 1
+        session.flush()
+        return count
+
+
+# Names used in the "States" column of the official report. Matched exactly: "HP"
+# or "UP" inside another label must not count.
+_NLDC_NAMES = {s.name.lower(): s.code for s in INDIAN_STATES} | {
+    "up": "uttar_pradesh", "hp": "himachal_pradesh", "mp": "madhya_pradesh",
+    "j&k(ut) & ladakh(ut)": "jammu_kashmir", "dnhddpdcl": "dnh_dd",
+}
+# Every state the report covers, so a day with fewer has a gap.
+NLDC_STATES = (
+    "punjab", "haryana", "rajasthan", "delhi", "uttar_pradesh", "uttarakhand", "himachal_pradesh",
+    "jammu_kashmir", "chandigarh", "chhattisgarh", "gujarat", "madhya_pradesh", "maharashtra", "goa",
+    "dnh_dd", "andhra_pradesh", "telangana", "karnataka", "kerala", "tamil_nadu", "puducherry", "bihar",
+    "jharkhand", "odisha", "west_bengal", "sikkim", "arunachal_pradesh", "assam", "manipur", "meghalaya",
+    "mizoram", "nagaland", "tripura",
+)
+
+
+def _sheets(content: bytes) -> dict[str, pd.DataFrame]:
+    book = pd.ExcelFile(io.BytesIO(content), engine="xlrd")
+    return {n: book.parse(n, header=None) for n in ("MOP_E", "TimeSeries") if n in book.sheet_names}
+
+
+def _day_covered(sheet: pd.DataFrame) -> date | None:
+    """The report covers the day before its "Date of Reporting"."""
+    for _, row in sheet.head(8).iterrows():
+        cells = [c for c in row if pd.notna(c)]
+        for label, value in zip(cells, cells[1:]):
+            if str(label).strip().lower().startswith("date of reporting"):
+                day = pd.to_datetime(value, dayfirst=True, errors="coerce")
+                return None if pd.isna(day) else day.date() - timedelta(days=1)
+    return None
+
+
+def nldc_state_rows(sheet: pd.DataFrame) -> list[dict]:
+    """Peak, shortage at the peak and energy of every state, from sheet MOP_E."""
+    day = _day_covered(sheet)
+    rows = []
+    for _, cells in sheet.iterrows() if day else ():
+        code = _NLDC_NAMES.get(re.sub(r"\s+", " ", str(cells[1])).strip().lower())
+        if code and _num(cells[2]) is not None:
+            rows.append({"state_code": code, "date": day, "peak_demand_met_mw": _num(cells[2]),
+                         "shortage_mw": _num(cells[3]), "energy_met_mu": _num(cells[4]), "source": "nldc_psp"})
+    return rows
+
+
+def nldc_national_rows(sheet: pd.DataFrame) -> list[tuple[datetime, float, float | None]]:
+    """(time, demand in MW, frequency in Hz) every 15 minutes, from sheet TimeSeries."""
+    day = _day_covered(sheet)
+    rows = {}
+    for _, cells in sheet.iterrows() if day else ():
+        clock = re.fullmatch(r"(\d{1,2}):(\d{2})(?::00)?", str(cells[0]).strip())
+        if clock and _num(cells[2]):
+            at = datetime(day.year, day.month, day.day, int(clock[1]), int(clock[2]))
+            rows.setdefault(at, (at, _num(cells[2]), _num(cells[1])))
+    return list(rows.values())
+
+
+class NLDCReportScraper(BaseScraper):
+    """Grid-India's daily report itself: every state, and national demand every 15 minutes.
+
+    The files are on webcdn.grid-india.in under names that cannot be guessed, so
+    their addresses come from energymap.in. Reading the file rather than
+    energymap's copy of it gives the states the copy leaves out, and the day is
+    stated inside. -> state_psp_daily, and state_demand as 'all_india'.
+    """
+
+    def __init__(self):
+        super().__init__(name="nldc-psp", max_retries=3, retry_delay=3.0)
+        self.days_read: set[date] = set()
+        self._urls: dict[date, str] = {}
+        self._listed_from: date | None = None
+        self._national: list[tuple] = []
+
+    def _url(self, day: date) -> str | None:
+        if self._listed_from is None or day < self._listed_from:
+            r = self._retry_request(
+                requests.get, EnergymapPSPScraper.API, headers={**_UA, "Accept": "application/json"}, timeout=60,
+                params={"days": min(EnergymapPSPScraper.MAX_DAYS, (date.today() - day).days + 2),
+                        "scope": "state", "state": "delhi"})
+            links = [(i["date"], i["source_url"]) for i in r.json().get("items", []) if i.get("source_url")]
+            # sorted, so that the highest report number of a day comes last
+            self._urls = {report_day(*link): link[1] for link in sorted(links, key=lambda link: link[1])
+                          if link[1].lower().endswith(".xls")}
+            self._listed_from = day
+        return self._urls.get(day)
+
+    def scrape(self, start_date: date, end_date: date) -> pd.DataFrame:
+        rows, self._national = [], []
+        for i in range((end_date - start_date).days + 1):
+            day = start_date + timedelta(days=i)
+            url = self._url(day)
+            if not url:
+                self.logger.info(f"No report published for {day} yet")
+                continue
+            r = self._retry_request(requests.get, url, headers=_UA, timeout=60)
+            if r.status_code != 200:
+                self.logger.warning(f"Report for {day}: HTTP {r.status_code}")
+                continue
+            sheets = _sheets(r.content)
+            states = nldc_state_rows(sheets["MOP_E"])
+            if {s["date"] for s in states} != {day}:
+                self.logger.warning(f"Report for {day} could not be read, or is for another day")
+                continue
+            rows += states
+            if "TimeSeries" in sheets:
+                self._national += nldc_national_rows(sheets["TimeSeries"])
+            self.days_read.add(day)
+        return pd.DataFrame(rows)
+
+    def validate(self, df: pd.DataFrame) -> pd.DataFrame:
+        return _psp_validate(df)
+
+    def upsert(self, df: pd.DataFrame, session: Session) -> int:
+        """Store the figures; the report itself wins over any copy of it."""
+        count = 0
+        for new in df.to_dict("records"):
+            row = session.query(StatePSPDaily).filter_by(state_code=new["state_code"], date=new["date"]).first()
+            count += row is None
+            if row is None:
+                row = StatePSPDaily(state_code=new["state_code"], date=new["date"])
+                session.add(row)
+            for field in ("peak_demand_met_mw", "energy_met_mu", "shortage_mw"):
+                if pd.notna(new[field]):
+                    setattr(row, field, new[field])
+            row.source = "nldc_psp"
+        if self._national:
+            times = [at for at, _, _ in self._national]
+            stored = {r.timestamp: r for r in session.query(StateDemandRecord).filter(
+                StateDemandRecord.state_code == "all_india", StateDemandRecord.timestamp.between(min(times), max(times)))}
+            for at, mw, hz in self._national:
+                row = stored.get(at)
+                count += row is None
+                if row is None:
+                    row = StateDemandRecord(state_code="all_india", timestamp=at)
+                    session.add(row)
+                row.demand_mw, row.frequency_hz, row.source = mw, hz, "nldc_psp"
         session.flush()
         return count
