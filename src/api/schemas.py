@@ -43,7 +43,8 @@ class WhatIfRequest(BaseModel):
     date: str
     resolution: str = "hourly"
     overrides: dict = Field(default_factory=dict)
-    # overrides can contain: temperature, humidity, is_holiday, aqi
+    # overrides can contain: temperature (the day's high), humidity, is_holiday,
+    # festival (a name from the holiday calendar, such as "Diwali")
 
 
 # --- Dashboard ---

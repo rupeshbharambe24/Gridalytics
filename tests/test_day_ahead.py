@@ -215,6 +215,21 @@ class TestForecast:
         hot = forecast_future("hourly", TOMORROW, model, session, overrides={"temperature": 38.0})
         assert np.mean(hot["predicted_mw"]) > np.mean(base["predicted_mw"]) * 1.02
 
+    def test_festival_what_if_reaches_the_model(self, session, model, monkeypatch):
+        from src.forecasting import day_ahead
+
+        asked = []
+
+        def spy(*args, **kw):
+            asked.append(kw["is_holiday"])
+            return build_features(*args, **{**kw, "is_holiday": None})
+
+        monkeypatch.setattr(day_ahead, "build_features", spy)
+        for overrides in ({"festival": "Holi", "is_holiday": True}, {"festival": None, "is_holiday": True},
+                          {"is_holiday": False}, {}):
+            day_ahead.forecast_days(model, session, [TOMORROW], overrides)
+        assert asked == ["Holi", True, False, None]
+
     def test_no_history_is_an_error(self, session, model):
         from src.forecasting.future import forecast_future
 

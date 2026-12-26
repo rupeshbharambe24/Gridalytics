@@ -108,6 +108,16 @@ class TestFeatures:
     def test_what_if_holiday_on_a_holiday_keeps_its_own_effect(self):
         assert self.row("2026-03-04 12:00", is_holiday=True).effect == pytest.approx(self.HOLI)
 
+    def test_what_if_festival_has_that_festivals_effect(self):
+        holi, eid = (self.row("2026-03-10 12:00", is_holiday=name) for name in ("Holi", "Eid"))
+        assert holi.effect == pytest.approx(np.log(0.8) * 3 / 4)
+        assert eid.effect == pytest.approx(np.log(0.9) * 3 / 4)
+        assert holi.is_festival == 1
+
+    def test_unknown_festival_is_an_error(self):
+        with pytest.raises(ValueError, match="Election Day"):
+            self.row("2026-03-10 12:00", is_holiday="Election Day")
+
     def test_what_if_ordinary_day_on_a_holiday_removes_the_effect(self):
         assert self.row("2026-03-04 12:00", is_holiday=False).effect == 0
 

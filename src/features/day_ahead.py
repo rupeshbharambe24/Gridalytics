@@ -12,7 +12,7 @@ the same hour of day. Predicting nothing but the base is "copy yesterday".
 import numpy as np
 import pandas as pd
 
-from src.features.holiday_effects import expected_effects, named_holidays, typical_effect
+from src.features.holiday_effects import expected_effects, festival_effect, named_holidays, typical_effect
 
 WEATHER = {
     "temp": "temperature_2m", "humidity": "relative_humidity_2m", "dew": "dew_point_2m",
@@ -27,7 +27,7 @@ def build_features(
     targets: pd.DatetimeIndex,
     origins: pd.DatetimeIndex,
     effects: pd.DataFrame | None = None,
-    is_holiday: bool | None = None,
+    is_holiday: bool | str | None = None,
     target_weather: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """One row per (target, origin) pair, indexed by target.
@@ -39,7 +39,8 @@ def build_features(
         holidays: date, name, type and category columns, as from load_holidays().
         effects: what holidays did in the past, from past_effects(). Must not
             include anything from after the origins.
-        is_holiday: force the target day on or off as a holiday (what-if).
+        is_holiday: what-if for the target day: True makes it a typical public
+            holiday, a name ("Holi") makes it that festival, False an ordinary day.
         target_weather: weather to use at the target instead of `weather`.
             Backtests pass the forecast that was available at the time.
     """
@@ -97,6 +98,7 @@ def build_features(
     f["base_dayofweek"] = at(dow.astype(float), base)
     f["dayofyear"] = targets.dayofyear.to_numpy()
 
+    festival = is_holiday if isinstance(is_holiday, str) else None
     dates = pd.to_datetime(holidays["date"])
     day = grid.normalize()
     for name, mask in (
@@ -104,8 +106,8 @@ def build_features(
         ("festival", holidays["category"] == "festival"),
     ):
         flag = day.isin(dates[mask]).astype(float)
-        forced = is_holiday is False or (is_holiday and name == "national")
-        f[f"is_{name}"] = np.full(len(t), float(is_holiday)) if forced else at(flag, t)
+        forced = is_holiday is False or (is_holiday and name == ("festival" if festival else "national"))
+        f[f"is_{name}"] = np.full(len(t), float(bool(is_holiday))) if forced else at(flag, t)
         f[f"base_{name}"] = at(flag, base)
         f[f"week_{name}"] = at(flag, week)
 
@@ -119,6 +121,8 @@ def build_features(
     f["effect"] = at(expected, t)
     if is_holiday is False:
         f["effect"] = np.zeros(len(t))
+    elif festival and effects is not None:
+        f["effect"] = festival_effect(effects, festival)[targets.hour]
     elif is_holiday and effects is not None:
         f["effect"] = np.where(targets.normalize().isin(named), f["effect"], typical_effect(effects)[targets.hour])
     f["effect_base"], f["effect_week"] = at(expected, base), at(expected, week)

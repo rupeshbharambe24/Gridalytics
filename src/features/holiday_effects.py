@@ -45,21 +45,32 @@ def past_effects(demand: pd.Series, holidays: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
+def _average(examples: pd.DataFrame) -> np.ndarray:
+    """Mean effect per hour, pulled towards zero when there are few examples."""
+    return examples[HOURS].to_numpy(dtype=float).sum(axis=0) / (len(examples) + 1)
+
+
 def expected_effects(past: pd.DataFrame, holidays: pd.DataFrame) -> pd.DataFrame:
     """Expected effect per holiday date (rows) and hour (columns).
 
-    The mean of the same holiday in other years, pulled towards zero when few
-    are known. A holiday is never an example for itself, so the training rows
+    Comes from the same holiday in other years. A holiday is never an example for itself, so the training rows
     get the same kind of estimate as a holiday that is still to come.
     """
     out = {}
     for h in named_holidays(holidays).itertuples():
-        other = past[(past["name"] == h.name) & ((past["date"] - h.date).abs() > SAME_SEASON * DAY)]
-        effect = other[HOURS].to_numpy(dtype=float).sum(axis=0) / (len(other) + 1)
+        effect = _average(past[(past["name"] == h.name) & ((past["date"] - h.date).abs() > SAME_SEASON * DAY)])
         # two holidays on one date: the one that matters more
         if h.date not in out or np.abs(effect).sum() > np.abs(out[h.date]).sum():
             out[h.date] = effect
     return pd.DataFrame(out.values(), index=pd.DatetimeIndex(out.keys()), columns=HOURS, dtype=float)
+
+
+def festival_effect(past: pd.DataFrame, name: str) -> np.ndarray:
+    """Expected effect of a festival moved to another date, for a what-if."""
+    examples = past[past["name"] == name]
+    if examples.empty:
+        raise ValueError(f"No past demand is known for the festival {name!r}")
+    return _average(examples)
 
 
 def typical_effect(past: pd.DataFrame) -> np.ndarray:

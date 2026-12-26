@@ -230,10 +230,10 @@ def what_if_forecast(
     """Run a what-if scenario with custom weather/holiday overrides.
 
     Works for both past and future dates. Overrides:
-    - temperature: float (C)
+    - temperature: float (C), the day's high
     - humidity: float (%)
-    - is_holiday: bool
-    - aqi: float
+    - is_holiday: bool, a typical public holiday
+    - festival: str, a name from the holiday calendar, such as "Diwali"
     """
     return _build_forecast(body.resolution, body.date, None, db, overrides=body.overrides)
 

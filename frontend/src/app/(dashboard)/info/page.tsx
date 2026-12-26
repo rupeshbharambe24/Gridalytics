@@ -235,10 +235,9 @@ export default function InfoPage() {
             </thead>
             <tbody className="text-xs">
               {[
-                { name: "LightGBM", type: "Gradient Boosting", best: "5-Minute", mape: "0.18%", champion: true },
-                { name: "LightGBM (Optuna)", type: "Gradient Boosting", best: "Hourly", mape: "0.50%", champion: false },
-                { name: "XGBoost", type: "Gradient Boosting", best: "Hourly", mape: "0.52%", champion: true },
-                { name: "LightGBM", type: "Gradient Boosting", best: "Daily", mape: "2.65%", champion: true },
+                { name: "Day-ahead (LightGBM)", type: "Gradient Boosting, whole days ahead", best: "All", mape: "3.22%", champion: true },
+                { name: "LightGBM", type: "Gradient Boosting, next step only", best: "Hourly", mape: "1.31%", champion: false },
+                { name: "XGBoost", type: "Gradient Boosting, next step only", best: "5-Minute", mape: "0.45%", champion: false },
                 { name: "NeuralProphet", type: "Neural + Decomposition", best: "Daily", mape: "6.60%", champion: false },
                 { name: "BiLSTM", type: "Deep Learning (PyTorch)", best: "Hourly", mape: "3.76%", champion: false },
                 { name: "SARIMAX", type: "Classical (full exog)", best: "Daily", mape: "5.32%", champion: false },
@@ -260,8 +259,9 @@ export default function InfoPage() {
 
         <p className="text-xs">
           <strong className="text-foreground">MAPE (Mean Absolute Percentage Error)</strong> is the primary accuracy metric.
-          A MAPE of 0.52% means the model's predictions are, on average, within 0.52% of the actual demand.
-          For a 4,000 MW demand, that's an error of just ~21 MW.
+          The day-ahead model&apos;s 3.22% means its forecasts of tomorrow&apos;s hours are off by 3.22% on average: about 
+          129 MW when demand is 4,000 MW. The other models are scored on the next step only, which is much easier,
+          so their lower figures do not mean better forecasts of tomorrow.
         </p>
 
         <div className="rounded-lg bg-accent/30 p-4 border border-border">

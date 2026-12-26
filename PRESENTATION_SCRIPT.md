@@ -1,4 +1,7 @@
 # Gridalytics — Presentation Script (LOCAL DEMO)
+
+> **Out of date (December 2026).** The accuracy figures below are from before a target leak was
+> fixed. Use the ones in [README.md](README.md#performance--delhi-reference-state).
 **MSME Idea Hackathon 6.0 · Ref. 26INC06MH043254 · Rupesh Bharambe**
 
 > **I tested your local setup end-to-end.** Everything below is verified against what actually renders on your machine — including three screens you should **not** open. Read §A and §D before anything else.
