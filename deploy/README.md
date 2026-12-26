@@ -48,5 +48,7 @@ powershell -ExecutionPolicy Bypass -File deploy\install_scheduler_task.ps1
 
 This registers the **Gridalytics Scheduler** task: it starts at logon and is restarted
 within 15 minutes if it exits. Log: `%LOCALAPPDATA%\Gridalytics\scheduler.log`. Nothing is
-collected while the PC is asleep or you are signed out. Snapshot-only states (Punjab, UP,
+collected while the PC is asleep or you are signed out. On waking, every overdue job runs
+once, and Delhi, Bihar, weather and the daily state reports are fetched for the missed days
+(Delhi and Bihar up to 14 days back). Snapshot-only states (Punjab, UP, Karnataka,
 Chhattisgarh, Gujarat, Maharashtra) cannot be backfilled for that time.

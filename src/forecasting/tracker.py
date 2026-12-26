@@ -122,7 +122,8 @@ def record_prediction(target_date: date, session: Session, resolution: str = "ho
         PredictionLog.model_name == model.name,
     ).first()
 
-    if existing and existing.predicted_peak_mw is not None:
+    # A day that has not begun is forecast again: more is known now.
+    if existing and existing.predicted_peak_mw is not None and target_date <= date.today():
         logger.info(f"Prediction already exists for {target_date}")
         return existing
 
@@ -307,21 +308,22 @@ def backfill_prediction_log(session: Session, days_back: int = 30) -> int:
     return count
 
 
-def daily_prediction_job(session: Session):
-    """Daily job: predict tomorrow + fill yesterday's actuals.
+def daily_prediction_job(session: Session, now: datetime | None = None):
+    """Predict tomorrow and score every past forecast that has no actuals yet.
 
-    Called by the scheduler every day at ~23:00.
+    Scheduled for 23:00. If the PC was asleep then, it runs on waking; before
+    noon it also makes the forecast it missed, for the day now under way, from
+    the demand known when that day began.
     """
-    tomorrow = date.today() + timedelta(days=1)
-    yesterday = date.today() - timedelta(days=1)
+    now = now or datetime.now()
+    today = now.date()
+    logger.info(f"Daily prediction job: predict {today + timedelta(days=1)}")
 
-    logger.info(f"Daily prediction job: predict {tomorrow}, fill actuals for {yesterday}")
+    if now.hour < 12:
+        record_prediction(today, session, "hourly")
+    record_prediction(today + timedelta(days=1), session, "hourly")
 
-    # Record prediction for tomorrow
-    record_prediction(tomorrow, session, "hourly")
-
-    # Fill actuals for yesterday (data should be available by now)
-    fill_actuals(yesterday, session)
-
-    # Also try filling actuals for today (partial data)
-    fill_actuals(date.today(), session)
+    unscored = session.query(PredictionLog.target_date).filter(
+        PredictionLog.actual_peak_mw.is_(None), PredictionLog.target_date < today).distinct()
+    for (day,) in unscored.all():
+        fill_actuals(day, session)
