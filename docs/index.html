@@ -372,8 +372,8 @@ var STAGES=[
   lead:'~25 endpoints feed a dashboard with live demand, DISCOM breakdown, model comparison, what-if explorer and an accuracy tracker — auto-collected every 6 hours, retrained weekly.',
   items:[['FastAPI','Forecast, peak, ranges, DISCOM, what-if, admin.'],
    ['Next.js dashboard','Live demand, seasonal analytics, drift alerts.'],
-   ['Automation','GitHub Actions cron collection; weekly retrain.'],
-   ['Deploy','Vercel + Render + Supabase + Actions — $0/month.']],
+   ['Automation','Scheduled collection around the clock; weekly retrain.'],
+   ['Runs locally','API, dashboard, database and collector on one PC — $0/month.']],
   tools:['FastAPI','Next.js','Recharts','APScheduler','Docker','GitHub Actions']},
 ];
 document.getElementById('spine').insertAdjacentHTML('beforeend',STAGES.map(function(s){
@@ -560,7 +560,7 @@ var OUT=[
  ['What-if explorer','Re-forecast under changed temperature, humidity or holidays.'],
  ['Accuracy tracker','Predicted-vs-actual with rolling MAPE and drift alerts.'],
  ['Live dashboard','Next.js control room: current load, peaks, seasonal view.'],
- ['Zero-cost ops','Vercel + Render + Supabase + GitHub Actions — $0/month.'],
+ ['Zero-cost ops','API, dashboard, database and collector on one PC — $0/month.'],
 ];
 var oi='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>';
 document.getElementById('out').innerHTML=OUT.map(function(o){

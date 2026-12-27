@@ -91,7 +91,7 @@ if errorlevel 1 (
 echo.
 echo ============================================================
 echo   PIPELINE COMPLETE — %DATE% %TIME%
-echo   Render will auto-redeploy with the new models in ~3 min.
+echo   Restart the local API to serve the new models.
 echo   Next training: next Friday 23:00 IST.
 echo ============================================================
 echo.

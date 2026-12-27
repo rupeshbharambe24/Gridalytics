@@ -282,7 +282,7 @@ def trigger_pipeline(body: TriggerPipelineRequest, admin: User = Depends(require
     if not pat:
         raise HTTPException(
             status_code=503,
-            detail="GITHUB_PAT not configured on the server. Add it as a Render env var.",
+            detail="GITHUB_PAT not configured on the server. Set it as an environment variable where the API runs.",
         )
 
     if body.workflow not in ("daily_predict.yml", "scheduler.yml"):
