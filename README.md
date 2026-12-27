@@ -188,14 +188,16 @@ Open-Meteo wx   ┘                                                             
 ## Architecture
 
 ```
-       Vercel (free)         → Next.js Frontend (state-wise dashboard)
+       localhost:3000        → Next.js Frontend (state-wise dashboard)
          ↓ API calls
-       Render (free)         → FastAPI Backend (forecast + states API)
+       localhost:8000        → FastAPI Backend (forecast + states API)
          ↓ reads/writes
-       Supabase (free)       → PostgreSQL (Delhi 5-min + per-state tables)
+       data/edfs.db          → SQLite (Delhi 5-min + per-state tables)
          ↑ scheduled writes
-       GitHub Actions (free) → Per-state data collection + nightly PSP fallback
+       src.data.scheduler    → Per-state data collection + nightly PSP fallback
 ```
+
+Everything runs on one PC; there is no hosted API.
 
 ---
 
@@ -242,9 +244,9 @@ python -m src.data.scheduler --once # one pass
 | Service | URL |
 |---------|-----|
 | Pipeline walkthrough | https://rupeshbharambe24.github.io/Gridalytics/ |
-| Live Dashboard | https://gridalytics.vercel.app |
-| API Docs | https://gridalytics-api.onrender.com/docs |
-| Local API | http://localhost:8000/docs |
+| Dashboard | http://localhost:3000 |
+| API Docs | http://localhost:8000/docs |
+| Hosted pages (no live data) | https://gridalytics.vercel.app |
 
 ---
 
@@ -331,9 +333,9 @@ and scheduler status.
 | Frontend | Next.js 14, Tailwind CSS, Framer Motion, Recharts, shadcn/ui |
 | Backend | FastAPI, SQLAlchemy, Pydantic, JWT (python-jose + bcrypt) |
 | ML | LightGBM, XGBoost, PyTorch (BiLSTM), NeuralProphet, SARIMAX, ARIMA |
-| Data | Supabase (PostgreSQL), APScheduler, BeautifulSoup, httpx, pdfplumber, xlrd |
+| Data | SQLite (PostgreSQL also works), APScheduler, BeautifulSoup, httpx, pdfplumber, xlrd |
 | MLOps | MLflow, Optuna, walk-forward CV, Alembic migrations, drift detection |
-| Deploy | Vercel + Render + Supabase + GitHub Actions ($0/month) |
+| Runs on | One PC: API, dashboard, database and collector ($0/month) |
 
 ---
 

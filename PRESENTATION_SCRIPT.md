@@ -125,7 +125,7 @@ That's a hosting-budget fact, not a system flaw. Say it once, calmly, and move o
 ### Slide 7 — Tech Stack *(30s — brisk)*
 > "Next.js dashboard, FastAPI backend, 27 endpoints, JWT auth. LightGBM, XGBoost, PyTorch, SARIMAX, NeuralProphet. Supabase Postgres. Optuna, walk-forward validation, drift detection.
 >
-> Deployed across Vercel, Render, Supabase and GitHub Actions — and I built the whole thing to run **at zero infrastructure cost.** That constraint is why scaling to another state is mostly just compute I already know how to size."
+> The API, dashboard, database and data collector all run on one PC — I built the whole thing to run **at zero infrastructure cost.** That constraint is why scaling to another state is mostly just compute I already know how to size."
 
 ### Slide 8 — Stakeholders *(30s — don't read all eight)*
 > "The primary customer is the **State Load Despatch Centre** — day-ahead and intraday scheduling — and **DISCOMs**, for procurement and avoiding drawal penalties.

@@ -53,7 +53,7 @@ python -m pytest tests/ -v
 ## Where things live
 
 - `config/settings.py` — Pydantic settings; `DATABASE_URL` from `.env` (sqlite
-  `data/edfs.db` locally, Postgres/Supabase in production).
+  `data/edfs.db`; Postgres also works). Everything runs locally: there is no hosted API.
 - `src/data/` — `scrapers/` (SLDC, Open-Meteo, AQI, holidays), `db/models.py`
   (SQLAlchemy ORM), `loaders.py` (DB → DataFrame per resolution), `scheduler.py`.
 - `src/features/` — feature engineering; `pipeline.py` orchestrates temporal, weather,
