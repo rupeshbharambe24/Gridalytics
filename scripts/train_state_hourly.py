@@ -34,7 +34,7 @@ DAY = pd.Timedelta(days=1)
 # delay: whole days between a reading and its publication. Bihar's readings have a
 # gap from September 2025 to August 2026, so only the time after it can be tested.
 STATES = {
-    "karnataka": {"delay": 0, "backtest_days": 356},
+    "karnataka": {"delay": 1, "backtest_days": 356},
     "bihar": {"delay": 0, "backtest_days": 120},
     "himachal_pradesh": {"delay": 0, "backtest_days": 356},
     "all_india": {"delay": 1, "backtest_days": 356},

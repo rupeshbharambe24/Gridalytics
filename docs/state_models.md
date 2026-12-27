@@ -59,14 +59,15 @@ On holidays the error for tomorrow is 4.66% (copying: 7.49%).
 | | Model | Copy latest day | Days better | 90% range held | Tested from |
 |:--|--:|--:|--:|--:|:--|
 | All-India | **2.46%** | 3.36% | 184 of 267 | 92% | 2026-01-02 |
-| Karnataka | **3.79%** | 5.36% | 231 of 319 | 88% | 2026-01-04 |
+| Karnataka | **4.15%** | 6.26% | 239 of 312 | 88% | 2026-01-03 |
 | Bihar | **4.74%** | 6.09% | 53 of 89 | 96% | 2026-08-28 |
 | Himachal Pradesh | **3.59%** | 6.47% | 240 of 295 | 89% | 2026-01-04 |
 
 How it was measured: the last year is split into four periods, each forecast by a model trained only on
 earlier data. Forecasts use what is known on the evening before: figures up to the day before that, since
-Grid-India reports a day late, and the weather forecast issued at the time. "Copy latest day" repeats the
-latest known figure.
+Grid-India reports a day late, and the weather forecast issued at the time. The same delay applies to
+All-India and Karnataka by the hour; Bihar and Himachal Pradesh publish during the day. "Copy latest day"
+repeats the latest known figure.
 
 ## Why the earlier models were replaced
 
@@ -117,7 +118,8 @@ The first run takes about an hour to fetch it, later ones a few minutes.
 
 ## Data it depends on
 
-- **Daily figures** (`state_psp_daily`): Grid-India's daily report, read from the file itself every night. Any
+- **Daily figures** (`state_psp_daily`): Grid-India's daily report, read from the file itself on the day it
+  comes out (`webapi.grid-india.in` lists it; the mirror energymap.in only does a day later). Any
   day of the last 90 that lacks a state is read again.
 - **Days were off by one.** energymap.in, which lists the reports, labels spreadsheet figures with the day the
   report came out. Until December 2026 the collector stored them like that: every state from 4 December, Uttar

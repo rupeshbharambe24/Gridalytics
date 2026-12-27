@@ -3,6 +3,7 @@
 import pandas as pd
 import pytest
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
 from src.data.scrapers.sldc import SLDCScraper
@@ -127,3 +128,28 @@ def test_himachal_month_is_split_into_quarter_hours(monkeypatch):
     first = df.iloc[0]
     assert (first["timestamp"], first["demand_mw"], first["state_code"]) == (
         datetime(2026, 12, 24), 1500.0, "himachal_pradesh")
+
+
+class TestKarnatakaPage:
+    PAGE = ("<span id='Label6'>26/12/2026 23:28</span><span id='Label5'>16483</span><span id='Label1'>{hz}</span>"
+            "<span id='Label3'>{drawal}</span><span id='Label7'>{discom}</span>")
+
+    def read(self, monkeypatch, **values):
+        from src.data.scrapers import state_sldc
+        page = SimpleNamespace(status_code=200, text=self.PAGE.format(**values))
+        monkeypatch.setattr(state_sldc.requests, "get", lambda *a, **k: page)
+        return state_sldc.KarnatakaSLDCScraper().scrape(date(2026, 12, 26), date(2026, 12, 26))
+
+    def test_a_dead_page_gives_no_reading(self, monkeypatch):
+        """Since December 2026 the page keeps its clock going, with an old demand figure and zeros elsewhere."""
+        assert self.read(monkeypatch, hz="0.000", drawal="0", discom="0").empty
+
+    def test_a_working_page_is_read(self, monkeypatch):
+        row = self.read(monkeypatch, hz="49.98", drawal="6352", discom="7012").iloc[0]
+        assert (row["demand_mw"], row["frequency_hz"], row["d__BESCOM"]) == (16483.0, 49.98, 7012.0)
+
+
+def test_himachal_is_read_during_the_day():
+    """Its forecast for tomorrow is tested with today's readings, so the nightly run alone is too late."""
+    from src.data.scrapers.state_sldc import STATE_SCRAPERS, HimachalSLDCScraper
+    assert STATE_SCRAPERS["himachal_pradesh"] is HimachalSLDCScraper

@@ -809,20 +809,49 @@ def nldc_national_rows(sheet: pd.DataFrame) -> list[tuple[datetime, float, float
 class NLDCReportScraper(BaseScraper):
     """Grid-India's daily report itself: every state, and national demand every 15 minutes.
 
-    The files are on webcdn.grid-india.in under names that cannot be guessed, so
-    their addresses come from energymap.in. Reading the file rather than
-    energymap's copy of it gives the states the copy leaves out, and the day is
-    stated inside. -> state_psp_daily, and state_demand as 'all_india'.
+    The files are on webcdn.grid-india.in under names that cannot be guessed. Their
+    addresses come from Grid-India's own list, which has a report from about 11 am on
+    the next day, or else from energymap.in, which has it a day later and leaves some
+    out. Reading the file rather than energymap's copy of it gives the states the
+    copy leaves out, and the day is stated inside.
+    -> state_psp_daily, and state_demand as 'all_india'.
     """
+    LIST = "https://webapi.grid-india.in/api/v1/file"
+    FILES = "https://webcdn.grid-india.in/"
 
     def __init__(self):
         super().__init__(name="nldc-psp", max_retries=3, retry_delay=3.0)
         self.days_read: set[date] = set()
+        self._own: dict[str, dict[date, str]] = {}
         self._urls: dict[date, str] = {}
         self._listed_from: date | None = None
         self._national: list[tuple] = []
 
+    def _own_list(self, year: str) -> dict[date, str]:
+        """Grid-India's spreadsheets of a financial year such as '2026-27', by the day they cover."""
+        if year not in self._own:
+            self._own[year] = {}
+            try:
+                r = self._retry_request(requests.post, self.LIST, headers=_UA, timeout=60, json={
+                    "_source": "GRDW", "_type": "DAILY_PSP_REPORT", "_fileDate": year})
+                files = r.json()["retData"] if r.status_code == 200 else []
+                for f in sorted(files, key=lambda f: f["Id"]):   # so that the latest upload of a day wins
+                    named = re.search(r"/(\d{2}\.\d{2}\.\d{2})_[^/]*\.xls$", f["FilePath"])
+                    if named:
+                        self._own[year][datetime.strptime(named[1], "%d.%m.%y").date()] = self.FILES + f["FilePath"]
+            except Exception as e:
+                self.logger.warning(f"Grid-India's list of reports for {year} could not be read: {e}")
+        return self._own[year]
+
     def _url(self, day: date) -> str | None:
+        # a report for 31 March comes out in the next financial year
+        for d in (day, day + timedelta(days=1)):
+            start = d.year - (d.month < 4)
+            if url := self._own_list(f"{start}-{(start + 1) % 100:02}").get(day):
+                return url
+        return self._mirror_url(day)
+
+    def _mirror_url(self, day: date) -> str | None:
         if self._listed_from is None or day < self._listed_from:
             r = self._retry_request(
                 requests.get, EnergymapPSPScraper.API, headers={**_UA, "Accept": "application/json"}, timeout=60,

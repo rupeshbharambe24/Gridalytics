@@ -71,10 +71,10 @@
   },
   "rounds": 300,
   "band_offsets": [
-    0.021861987506148123,
-    0.026111305696024354,
-    0.026328942641127978,
-    0.03167296985543929
+    0.0,
+    0.02374524507352741,
+    0.022568555384015344,
+    0.023450911990683165
   ],
   "peak_factor": 1.0,
   "peak_widths": [
@@ -83,44 +83,44 @@
     0.0,
     0.0
   ],
-  "delay": 0,
+  "delay": 1,
   "metrics": {
     "1": {
-      "days": 319,
-      "mape": 3.79,
-      "mape_copy_latest_day": 5.36,
-      "mape_copy_last_week": 7.45,
-      "days_better_than_copy_latest_day": 231,
-      "interval_90_coverage_pct": 87.8
+      "days": 312,
+      "mape": 4.15,
+      "mape_copy_latest_day": 6.26,
+      "mape_copy_last_week": 7.16,
+      "days_better_than_copy_latest_day": 239,
+      "interval_90_coverage_pct": 88.2
     },
     "2": {
-      "days": 318,
-      "mape": 4.45,
-      "mape_copy_latest_day": 6.48,
-      "mape_copy_last_week": 7.39,
-      "days_better_than_copy_latest_day": 234,
-      "interval_90_coverage_pct": 86.5
+      "days": 312,
+      "mape": 4.61,
+      "mape_copy_latest_day": 6.81,
+      "mape_copy_last_week": 7.14,
+      "days_better_than_copy_latest_day": 232,
+      "interval_90_coverage_pct": 88.9
     },
     "4": {
-      "days": 318,
-      "mape": 5.34,
-      "mape_copy_latest_day": 7.55,
-      "mape_copy_last_week": 7.37,
-      "days_better_than_copy_latest_day": 224,
-      "interval_90_coverage_pct": 87.3
+      "days": 312,
+      "mape": 5.19,
+      "mape_copy_latest_day": 7.73,
+      "mape_copy_last_week": 7.21,
+      "days_better_than_copy_latest_day": 225,
+      "interval_90_coverage_pct": 90.6
     },
     "7": {
-      "days": 331,
-      "mape": 6.1,
-      "mape_copy_latest_day": 7.37,
-      "mape_copy_last_week": 7.37,
-      "days_better_than_copy_latest_day": 202,
-      "interval_90_coverage_pct": 86.7
+      "days": 312,
+      "mape": 5.71,
+      "mape_copy_latest_day": 8.4,
+      "mape_copy_last_week": 7.17,
+      "days_better_than_copy_latest_day": 228,
+      "interval_90_coverage_pct": 88.9
     },
-    "backtest_from": "2026-01-04",
-    "backtest_to": "2026-12-25",
+    "backtest_from": "2026-01-03",
+    "backtest_to": "2026-12-24",
     "trained_from": "2021-05-09",
-    "trained_through": "2026-12-25",
-    "n_train": 87518
+    "trained_through": "2026-12-24",
+    "n_train": 87312
   }
 }

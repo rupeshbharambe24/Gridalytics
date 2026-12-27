@@ -403,6 +403,10 @@ class KarnatakaSLDCScraper(StateSLDCScraper):
         if ts is None or demand is None:
             self.logger.warning("Karnataka: demand/timestamp not found (layout changed?)")
             return pd.DataFrame()
+        if not _f(span("Label1")):
+            # When its feed breaks, the clock and an old demand figure stay, with zeros elsewhere.
+            self.logger.warning("Karnataka: the page shows no grid frequency, so its demand is not current")
+            return pd.DataFrame()
         row = {
             "state_code": self.STATE_CODE,
             "timestamp": ts,
@@ -722,14 +726,21 @@ STATE_SCRAPERS: dict[str, type[StateSLDCScraper]] = {
     "chhattisgarh": ChhattisgarhSLDCScraper,
     "gujarat": GujaratSLDCScraper,
     "maharashtra": MaharashtraSCADAScraper,
+    "himachal_pradesh": HimachalSLDCScraper,
 }
 
 # Complete past days, for states whose live page only shows the current value or
-# that have none: the scraper, and how many readings a complete day has at least.
+# may have been read too seldom: the scraper, and how many readings a complete day
+# has at least.
 HISTORY_SCRAPERS: dict[str, tuple[type[StateSLDCScraper], int]] = {
     "karnataka": (KarnatakaLoadCurveScraper, 20),
     "himachal_pradesh": (HimachalSLDCScraper, 90),
 }
+
+# States with a better source than their live page: forecasts and charts use only this
+# one. Karnataka's page stopped updating in December 2026, and when it works it is
+# 5-6% away from the official load curve, which comes out the next day.
+OFFICIAL_SOURCE = {"karnataka": KarnatakaLoadCurveScraper.SOURCE}
 
 # Which states carry their own history (support date-range backfill) vs. are
 # live-snapshot only (must be polled on an interval to build a series).

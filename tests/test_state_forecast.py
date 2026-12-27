@@ -1,6 +1,6 @@
 """Daily peak forecasts for every state, from one model."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
@@ -263,6 +263,18 @@ class TestApi:
         assert states["haryana"]["days_stored"] == 749
         assert not states["goa"]["has_data"]
 
+    def test_karnataka_shows_its_official_curve_only(self, client, session):
+        """Its live page repeats an old figure when it breaks, and differs from the curve when it works."""
+        from src.data.db.models import StateDemandRecord
+        session.add_all([
+            StateDemandRecord(state_code="karnataka", timestamp=datetime(2026, 1, 17, 23), demand_mw=9000.0,
+                              source="ksldc_loadcurve"),
+            StateDemandRecord(state_code="karnataka", timestamp=datetime(2026, 1, 18, 9, 3), demand_mw=16483.0,
+                              source="ksldc")])
+        session.commit()
+        out = client.get("/api/v1/states/karnataka/demand").json()
+        assert out["latest"] == "2026-01-17 23:00:00" and [p["mw"] for p in out["series"]] == [9000.0]
+
     def test_demand_falls_back_to_daily_peaks(self, client, world):
         out = client.get("/api/v1/states/haryana/demand?days=30").json()
         assert out["resolution"] == "daily" and out["n"] == 31
@@ -300,8 +312,11 @@ class TestHourly:
         from src.data.db.models import StateDemandRecord
         from src.forecasting import state_hourly
         demand, weather = hourly
-        session.add_all(StateDemandRecord(state_code="karnataka", timestamp=t, demand_mw=v)
+        session.add_all(StateDemandRecord(state_code="karnataka", timestamp=t, demand_mw=v, source="ksldc_loadcurve")
                         for t, v in demand["2025-11-01":"2026-01-18 17:00"].items())
+        # the live page, stuck on one figure
+        session.add_all(StateDemandRecord(state_code="karnataka", timestamp=t, demand_mw=16483.0, source="ksldc")
+                        for t in pd.date_range("2026-01-17 00:07", "2026-01-18 22:07", freq="h"))
         session.commit()
         monkeypatch.setattr(state_hourly, "live_weather", lambda state, start, end: weather[str(start):str(end)])
         out = state_hourly.forecast_hours(trained, session, "karnataka", today=date(2026, 1, 18), days=2)
@@ -311,3 +326,10 @@ class TestHourly:
         assert np.abs(np.array(out["predicted_mw"]) / actual - 1).mean() < 0.05
         with pytest.raises(ValueError, match="2026-01-18"):
             state_hourly.forecast_hours(trained, session, "karnataka", today=date(2026, 1, 30))
+
+    def test_saved_models_were_tested_with_the_real_delay(self):
+        from scripts.train_state_hourly import MODEL_DIR, STATES
+        from src.models.day_ahead_model import DayAheadForecaster
+        saved = {state: DayAheadForecaster.load(MODEL_DIR / state / "hourly").delay for state in STATES}
+        assert saved == {"karnataka": 1, "bihar": 0, "himachal_pradesh": 0, "all_india": 1}
+        assert saved == {state: options["delay"] for state, options in STATES.items()}
